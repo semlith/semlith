@@ -45,6 +45,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Dependencies.** url 2.5.9 in both lockfiles, for RUSTSEC-2026-0592 (a stack
   overflow in `Url::origin()` on nested `blob:` URLs). The fuzz crate's lockfile
   moves to rusqlite 0.43.0, matching the main crate (Dependabot #371, #376).
+- **Dependencies.** anyhow 1.0.105, clap 4.6.10, ignore 0.4.35, regex 1.13.2,
+  tree-sitter-php 0.25.2, ts-parser-perl 2.1.2, tree-sitter-c-sharp 0.24.0,
+  tree-sitter-erlang 0.22.0 and zip 9.8.2 in both the main and fuzz crates
+  (Dependabot #381 to #387), with `THIRD-PARTY-NOTICES` regenerated for the four
+  grammars.
 
 ### Fixed
 
