@@ -1067,15 +1067,49 @@ function moreButton(items, label) {
   return b;
 }
 
+/** The controls in a modal a keyboard user can reach, in tab order. */
+function focusables(scope) {
+  return [...scope.querySelectorAll("button, input, select, textarea, a[href], [tabindex]")].filter((x) => !x.disabled && x.tabIndex >= 0);
+}
+
+/* What an open modal owes the keyboard: the page behind it is inert, and Tab
+ * wraps between its controls rather than walking out. The returned function
+ * undoes both; the caller returns focus, since inert would refuse it. */
+function trapFocus(scrim) {
+  const root = document.getElementById("root");
+  const wasInert = root ? root.inert : false;
+  if (root) root.inert = true;
+  const onTab = (e) => {
+    if (e.key !== "Tab") return;
+    const stops = focusables(scrim);
+    if (!stops.length) return;
+    const at = stops.indexOf(document.activeElement);
+    if (e.shiftKey && at <= 0) {
+      e.preventDefault();
+      stops[stops.length - 1].focus();
+    } else if (!e.shiftKey && (at === -1 || at === stops.length - 1)) {
+      e.preventDefault();
+      stops[0].focus();
+    }
+  };
+  document.addEventListener("keydown", onTab, true);
+  return () => {
+    document.removeEventListener("keydown", onTab, true);
+    if (root) root.inert = wasInert;
+  };
+}
+
 /* The confirm modal. `ask` resolves true on OK and false on Cancel/Escape.
  * `extra` is a node shown under the body — a "also delete" option, a list. */
 function ask({ title, body, ok, cancel, danger, extra, wide }) {
   return new Promise((resolve) => {
     const before = document.activeElement;
     const keep = before && before.getAttribute ? before.getAttribute("data-keep") : null;
+    let untrap = null;
     const done = (value) => {
       scrim.remove();
       document.removeEventListener("keydown", onKey, true);
+      untrap();
       // Back to the control that opened it, or its redrawn copy.
       const back = before && before.isConnected ? before : keep ? document.querySelector(`[data-keep="${keep}"]`) : null;
       if (back && back.focus) back.focus();
@@ -1102,6 +1136,7 @@ function ask({ title, body, ok, cancel, danger, extra, wide }) {
     const scrim = el("div", { class: "modal-scrim" }, modal);
     document.body.append(scrim);
     document.addEventListener("keydown", onKey, true);
+    untrap = trapFocus(scrim);
     okButton.focus();
   });
 }
@@ -2548,6 +2583,7 @@ async function adoptFlow() {
 /** A modal folder browser over `/api/dirs`, confined to home by the daemon. */
 function pickFolder({ title, ok, hint, start, confirm }) {
   return new Promise((resolve) => {
+    const opener = document.activeElement;
     let dir = start || "";
     let listing = null;
     const list = el("div", { class: "browse-grid" });
@@ -2563,13 +2599,16 @@ function pickFolder({ title, ok, hint, start, confirm }) {
       err,
       el("div", { class: "acts" }, btn({ class: "btn", onclick: () => done(null) }, "Cancel"), btn({ class: "btn primary", onclick: (e) => listing && choose(e.currentTarget) }, ok || "Use this folder")),
     );
-    // Closed by Cancel, its close button or Escape only: a click outside, or
-    // one that starts inside and ends outside, is not a choice.
+    // Closed by Cancel or Escape only: a click outside, or one that starts
+    // inside and ends outside, is not a choice.
     const scrim = el("div", { class: "modal-scrim" }, modal);
     const onKey = (e) => e.key === "Escape" && done(null);
+    let untrap = null;
     function done(v) {
       scrim.remove();
       document.removeEventListener("keydown", onKey, true);
+      untrap();
+      if (opener && opener.isConnected && opener.focus) opener.focus();
       resolve(v);
     }
     async function choose(button) {
@@ -2605,12 +2644,17 @@ function pickFolder({ title, ok, hint, start, confirm }) {
               ),
             ),
         );
+        // A redraw can disable or remove the control that had focus; the dialog
+        // keeps a keyboard user on its first control rather than on the page.
+        if (!modal.contains(document.activeElement) && focusables(modal)[0]) focusables(modal)[0].focus();
       } catch (e) {
         fill(err, errorBox(e.message));
       }
     }
     document.body.append(scrim);
     document.addEventListener("keydown", onKey, true);
+    untrap = trapFocus(scrim);
+    up.focus();
     open(dir);
   });
 }
