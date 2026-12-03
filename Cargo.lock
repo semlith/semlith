@@ -2688,7 +2688,7 @@ dependencies = [
 
 [[package]]
 name = "semlith"
-version = "0.51.2"
+version = "0.52.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",

@@ -75,7 +75,7 @@ Every route is a URL fragment, so any tab can be bookmarked or reloaded:
 |---|---|
 | `#/home` (or empty) | Home |
 | `#/stores`, `#/stores/inside` | Stores: All stores, Inside the index |
-| `#/store/<name>`, `…/files`, `…/review`, `…/runs`, `…/settings` | A store's page and its tabs |
+| `#/store/<name>`, `…/files`, `…/inside`, `…/review`, `…/runs`, `…/settings` | A store's page and its tabs |
 | `#/search` | Search |
 | `#/graph`, `#/graph/blast`, `#/graph/path` | Graph: Explore, Blast radius, Path & evidence |
 | `#/agents`, `#/agents/add`, `#/agents/tools`, `#/agents/health` | Agents: Connected, Add a client, Tools, Health |
@@ -376,15 +376,21 @@ with how many languages carry graph edges.
   the ones whose edges become ambiguous.
 
 Each store is measured on its own connection, so measuring a very large store does
-not hold up the store list or a search. The page reads live and keeps its scroll
-position.
+not hold up the store list or a search. A store over 20 000 chunks is measured in
+the background: the page names it as measuring, and its figures appear when the
+measure is done, with no reload. While a store is indexing it is not measured
+again; the page shows its last figures, says they were measured before the run, and
+measures it again when the run ends. The page reads its figures again whenever a
+store, a run or an event changes while it is open, and keeps its scroll position.
+`GET /api/corpus?store=<name>` answers one store's figures (404 for a name that is
+no store).
 
 ## A store's page
 
 ![ripgrep's store page](images/store-light.webp)
 
-Everything about one store in five tabs — **Overview**, **Files**, **Review**,
-**Runs**, **Settings** — with **Search it**, **Re-index** and **Add sources** in
+Everything about one store in six tabs — **Overview**, **Files**, **Inside the
+index**, **Review**, **Runs**, **Settings** — with **Search it**, **Re-index** and **Add sources** in
 the header. A name that is no longer a store says so.
 
 ### Overview
@@ -416,6 +422,15 @@ The **text** type includes tab-separated values (`.tsv`), HTML (`.html` and
 Selected rows can be copied as paths, re-indexed or **Forgotten** (chunks, vectors
 and edges dropped; the file is untouched and comes back when it next changes, if
 watched).
+
+### Inside the index
+
+The cards of [Stores › Inside the index](#inside-the-index) over this store alone:
+lines of code, words, printed pages, reading time, the language mix, the prose, the
+shape of the code, time in the corpus, what the graph holds, chunks added per month
+and graph health, measured from this store and nothing else. Runs remembered counts
+this store's runs, and the savings line is this store's own. An empty store shows
+how to fill it; a store that cannot be read shows why.
 
 ### Review
 

@@ -1799,10 +1799,10 @@ async function pollChanges() {
   // repainted every tile as 0 until a reload. Every other page drops them
   // and the next visit reads them again.
   const view = VIEWS[state.route.page];
-  const reading = view && view.needs ? view.needs(state.route) : [];
+  const drawn = view && view.needs ? view.needs(state.route) : [];
   if (moved.some((d) => d === "stores" || d === "events" || d === "runs")) {
     for (const k of CORPUS_KEYS) {
-      if (reading.includes(k)) keys.add(k);
+      if (drawn.includes(k)) keys.add(k);
       else if (moved.includes("stores")) delete data[k];
     }
   }

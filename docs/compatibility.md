@@ -196,8 +196,14 @@ Each entry lists what a script, an agent or a stored file could notice. A
 **break** is a change to a covered surface. Route changes are listed even
 though routes are not covered.
 
-### Unreleased
+### 0.52.0
 
+- **Route:** `GET /api/corpus` takes an optional `store=<name>` and answers that
+  store's row alone, 404 for a name that is no store. A row may carry
+  `stale: true` while the store has an index run going: the last measure,
+  taken before the run. Without `store` the answer is otherwise unchanged.
+- **Portal:** a store's page has an Inside the index tab
+  (`#/store/<name>/inside`). No store format or `settings.json` change.
 - **CLI:** `semlith languages --json` prints `{"languages": [{name, extensions,
   filenames, graph}]}`, with `graph` a boolean. Output without the flag is
   unchanged.

@@ -1502,7 +1502,9 @@ const MOVED: &[(&str, &str, &str)] = &[
 /// copy of the cards would drift from the first.
 #[test]
 fn a_store_page_has_its_own_inside_the_index_tab() {
-    let start = APP_JS.find("VIEWS.store = {").expect("app.js defines the store page");
+    let start = APP_JS
+        .find("VIEWS.store = {")
+        .expect("app.js defines the store page");
     let view = &APP_JS[start..];
     let tabs = &view[view.find("tabs(").expect("the store page draws tabs")..];
     let tabs = &tabs[..tabs.find("tab,").expect("the tab list is closed")];
