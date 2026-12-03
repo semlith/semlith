@@ -50,6 +50,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   tree-sitter-erlang 0.22.0 and zip 9.8.2 in both the main and fuzz crates
   (Dependabot #381 to #387), with `THIRD-PARTY-NOTICES` regenerated for the four
   grammars.
+- **Dependencies.** pin-project-lite 0.2.19 in both the main and fuzz
+  lockfiles. 0.2.17 was yanked, which failed `cargo deny` on every pull request.
 
 ### Fixed
 
