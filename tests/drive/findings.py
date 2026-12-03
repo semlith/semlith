@@ -3249,6 +3249,7 @@ def _(d):
 def _(d):
     # 0.52.0: each store page has the Stores › Inside the index cards over
     # that store alone, from /api/corpus?store=<name>.
+    d.clear_console()
     first = a_store(d)
     second = None
     for row in stores(d):
@@ -5422,7 +5423,7 @@ def _(d):
     store = indexed_fixture(d, root)
     d.open_view("store/%s/runs" % store, fresh=True)
     line = newest_history_row(d, run_for(d, store)) or d.eval("(document.querySelector(%s) || {}).innerText || ''" % json.dumps(HIST_ROW))
-    if not re.search(r"[\d,]+ indexed · [\d,]+ chunks · took ", line):
+    if not re.search(r"[\d,]+ indexed · [\d,]+ chunks? · took ", line):
         fail("the finished run's row reads %r" % line)
     if d.eval("document.querySelectorAll(%s + ' a').length" % json.dumps(HIST_ROW)):
         fail("the run's row carries a link")
@@ -6716,10 +6717,10 @@ def _(d):
     want("steps shown when the page meets the run 10 s late", seen["late"], 4)
     want("steps shown when only one phase has happened", seen["one"], 1)
     want("the lanes, in order, with their figures and hover text", seen["rows"], [
-        ["read", "3,148 / 3,987 files", "Read · 3,148 of 3,987 files · 78 %", "3,148 / 3,987 files"],
-        ["chunk", "79,810 chunks made", "Chunk · 79,810 of 90,479 chunks made · 88 %", "79,810 chunks made"],
-        ["embed", "74,742 / 90,479", "Embed · 74,742 of 90,479 chunks · 82 %", "74,742 / 90,479"],
-        ["images", "12 / 451", "images · 12 of 451 images · 2 %", "12 / 451"],
+        ["read", "3,148 / 3,987 files", "Read · 3,148 of 3,987 files · 78%", "3,148 / 3,987 files"],
+        ["chunk", "79,810 chunks made", "Chunk · 79,810 of 90,479 chunks made · 88%", "79,810 chunks made"],
+        ["embed", "74,742 / 90,479", "Embed · 74,742 of 90,479 chunks · 82%", "74,742 / 90,479"],
+        ["images", "12 / 451", "images · 12 of 451 images · 2%", "12 / 451"],
         ["write", "index saved 3 times · last 30 s ago (0.3 s)", None, "index saved 3 times · last 30 s ago (0.3 s)"],
     ])
     # Walk 3: the slowest-step feature is gone — no highlighted lane, no line
@@ -7184,14 +7185,26 @@ def _(d):
             if "ane" in on and r.get("ane"):
                 on = [x for x in on if x != "cpu" and (x != "gpu" or a.get("gpu_beside_ane"))]
             per_s = sum((r.get(x) or {}).get("per_s") or 0 for x in on)
-            return round(plan["chunks"] / per_s * 1000) if per_s else None
+            if not per_s:
+                return None
+            # Images go to the image model, on the CPU beside a lane off it
+            # (the longer of the two), or in turn with text on the CPU, as the
+            # page's estimate() reckons them.
+            text = plan["chunks"] / per_s * 1000
+            clip = (r.get("clip") or {}).get("per_s") or 0
+            images = plan.get("images") or 0
+            image = (images / clip if clip else images * 8 / per_s) * 1000 if images else 0
+            return round(max(text, image) if any(x != "cpu" for x in on) else text + image)
 
         first = switch(not was)
         first_want = expected()
         second = switch(was)
         second_want = expected()
-        if first["ms"] == second["ms"] and first_want != second_want:
-            fail("the estimate did not move when %s was switched: %r ms both ways" % (label, first["ms"]))
+        # A lane with no rate on this machine yet (a fresh home has not timed
+        # the GPU) gives no expectation to hold the page to.
+        if first["ms"] == second["ms"] and first_want and second_want and abs(first_want - second_want) > 1:
+            fail("the estimate did not move when %s was switched: %r ms both ways; the plan (%s) over the lanes' rates is %r ms then %r ms"
+                 % (label, first["ms"], json.dumps(plan)[:200], first_want, second_want))
         for seen, wanted, state in ((first, first_want, not was), (second, second_want, was)):
             if wanted and abs(seen["ms"] - wanted) > max(2, wanted * 0.02):
                 fail("with %s %s the estimate reads %r ms; the plan's %d chunks over the lanes' rates is %r ms"
