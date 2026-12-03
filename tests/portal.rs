@@ -1495,6 +1495,44 @@ const MOVED: &[(&str, &str, &str)] = &[
     ),
 ];
 
+/// A store's page has six tabs, Inside the index after Files (0.52.0).
+///
+/// The tab draws the same cards as Stores › Inside the index, from one
+/// function, over that store's own `/api/corpus?store=<name>` row; a second
+/// copy of the cards would drift from the first.
+#[test]
+fn a_store_page_has_its_own_inside_the_index_tab() {
+    let start = APP_JS
+        .find("VIEWS.store = {")
+        .expect("app.js defines the store page");
+    let view = &APP_JS[start..];
+    let tabs = &view[view.find("tabs(").expect("the store page draws tabs")..];
+    let tabs = &tabs[..tabs.find("tab,").expect("the tab list is closed")];
+    let ids: Vec<&str> = tabs
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("[\""))
+        .map(|rest| &rest[..rest.find('"').expect("a quoted id")])
+        .collect();
+    assert_eq!(
+        ids,
+        ["overview", "files", "inside", "review", "runs", "settings"],
+        "the store page's tabs"
+    );
+    assert!(
+        APP_JS.contains("inside: sdInside"),
+        "the inside tab is not drawn by sdInside"
+    );
+    assert!(
+        APP_JS.contains("/api/corpus?${new URLSearchParams({ store:"),
+        "the store tab does not read /api/corpus narrowed to its store"
+    );
+    assert_eq!(
+        APP_JS.matches("function insideIndex(").count(),
+        1,
+        "both Inside the index views are drawn by one insideIndex"
+    );
+}
+
 #[test]
 fn every_surface_of_a_removed_page_has_a_place_in_v6() {
     for (old, new, needle) in MOVED {

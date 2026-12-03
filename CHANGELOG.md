@@ -5,10 +5,21 @@ All notable changes to this project are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.52.0] - 2026-12-04
+
+Each store's page gains an Inside the index tab with that store's own figures,
+and Stores › Inside the index no longer falls to zeros and blank cards while it
+is open. The release also carries a month of community fixes to the portal's
+accessibility, the CLI and the MCP server, and current dependencies. No store
+format, settings or scan rules change, so nothing is re-indexed or rescanned.
 
 ### Added
 
+- A store's page has an **Inside the index** tab (`#/store/<name>/inside`): the
+  cards of Stores › Inside the index measured from that store alone, with its own
+  runs and its own savings line. `GET /api/corpus?store=<name>` answers one
+  store's figures and 404 for a name that is no store; without `store` the answer
+  is as before.
 - The README carries the Glama score badge, linking Semlith's listing on
   Glama's MCP server directory.
 - `semlith languages --json` prints the language list as JSON, with each
@@ -55,6 +66,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Stores › Inside the index could show every tile as 0 and every card blank until
+  a reload. A change to the stores (a store added or removed, or a large store's
+  background measure finishing) dropped the figures the open page was drawing and
+  repainted it from nothing. The page now reads them again before it repaints, on
+  any store, run or event change while it is open; a store still being measured
+  reads "measuring" instead of 0; and a store with a run going is not measured
+  again until the run ends, its last figures marked as measured before the run.
 - The portal's folder picker and confirm dialogs take focus on open, return it
   to the opener on close, and keep Tab inside the open dialog (#330). Thanks
   @jay23606 (#391).
@@ -124,6 +142,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   number it prints, so 1.2 days is "1 day". The Reading time figure shows
   minutes under an hour instead of "0 hours", and three tooltips print "45%"
   like the rest (#325). Thanks @emreocell (#368).
+
+### Contributors
+
+Thank you to everyone outside the core team whose work is in this release.
+
+- @Aaqibhafeezkhan: test: cover client configuration unregistration (#377)
+- @Daytonrad: fix(mcp): validate tool names before checking write scope (#380)
+- @Golden007-prog: fix: align and sort the model list (#357)
+- @Nelmad: fix(filter): require dot in Dockerfile variant names (#300); test(filter): keep the portal prose list in sync (#353)
+- @ShahadatTest: fix(filter): refuse --ext globs and empty values (#299)
+- @emreocell: fix: include all text extensions in portal filters (#365); fix: pad semlith doctor's client column to the longest client name (#367); fix: pluralise portal counts on the number they print (#368)
+- @jay23606: fix: name the wizard path and URL inputs and the New store button (#352); Copy buttons report a refused copy and return focus to the button (#354); fix: pressing / with a dialog open no longer navigates to Search (#355); fix: give a stale rules block a doctor repair line (#361); Light theme: muted and green text meet WCAG AA (#362); Re-run the Search page when RESULTS − or + changes the count (#363); Show a failed first portal load with a Retry button (#364); feat: add --json to semlith languages (#369); fix: keep focus and Tab inside the portal's modal dialogs (#391)
+
+New contributors:
+
+- @ShahadatTest made their first contribution in #299
+- @Nelmad made their first contribution in #300
+- @jay23606 made their first contribution in #352
+- @Golden007-prog made their first contribution in #357
+- @emreocell made their first contribution in #365
+- @Aaqibhafeezkhan made their first contribution in #377
+- @Daytonrad made their first contribution in #380
+
+@dependabot kept dependencies current in #337, #338, #345, #346, #347, #358, #359, #360, #370, #371, #372, #373, #374, #375, #382, #383, #384, #385, #386, #387, #389, #390.
 
 ## [0.51.2] - 2026-11-04
 

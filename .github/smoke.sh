@@ -318,14 +318,13 @@ c_files_resolve() {
 }
 
 c_pipe_survives() {
-  # The output has to exceed the pipe buffer, or the writer finishes before the
-  # reader closes and nothing is proved either way. `files` over a small corpus
-  # is a few kilobytes, which is why this check passed on one macOS machine and
-  # failed on another. A --json search carries the chunk text, so it is large.
-  size=$(semlith search "store" -k 300 --json | wc -c)
-  [ "${size:-0}" -gt 262144 ] || {
-    echo "only $size bytes of output, too little to close a pipe against"; return 1; }
-  semlith search "store" -k 300 --json 2> "$work/sigpipe.err" | head -c 200 > /dev/null
+  # The reader has to close before the writer is done, or nothing is proved
+  # either way. Until 0.52.0 this read 200 bytes of a search over 256 KiB, more
+  # than any pipe buffer; `-k` is now held to 50, about 55 KB, which fits in
+  # one. `true` closes the pipe at once, while the search is still loading its
+  # model and its store, so every write it makes meets a closed pipe whatever
+  # its size.
+  semlith search "store" -k 50 --json 2> "$work/sigpipe.err" | true
   if grep -q 'panicked at' "$work/sigpipe.err"; then
     # The whole of it: the message on the line after the location differs by
     # platform (EPIPE on unix, a pipe-ended error on Windows) and naming it is
