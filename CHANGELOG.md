@@ -55,6 +55,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The portal's folder picker and confirm dialogs take focus on open, return it
+  to the opener on close, and keep Tab inside the open dialog (#330). Thanks
+  @jay23606 (#391).
 - An unknown or missing MCP tool name returns an invalid-parameters error for
   both key scopes (#303). Thanks @Daytonrad (#380).
 - Pressing `/` with a dialog open (a confirm or the folder picker) no longer
