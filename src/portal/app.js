@@ -2644,9 +2644,11 @@ function pickFolder({ title, ok, hint, start, confirm }) {
               ),
             ),
         );
-        // A redraw can disable or remove the control that had focus; the dialog
-        // keeps a keyboard user on its first control rather than on the page.
-        if (!modal.contains(document.activeElement) && focusables(modal)[0]) focusables(modal)[0].focus();
+        // A redraw can disable or remove the control that had focus (Up is
+        // disabled at the top folder); the dialog keeps a keyboard user on its
+        // first live control rather than on a dead one or the page.
+        const stops = focusables(modal);
+        if (!stops.includes(document.activeElement) && stops[0]) stops[0].focus();
       } catch (e) {
         fill(err, errorBox(e.message));
       }
