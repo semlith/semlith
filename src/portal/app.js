@@ -5737,7 +5737,9 @@ function insideIndex(list, one) {
   const fmtDay = (unix) => (isFinite(unix) && unix ? new Date(unix * 1000).toLocaleDateString() : "—");
   const errs = all.filter((c) => c.error);
   const head = [
-    el("div", { class: "muted t-sm", text: one ? `Measured from ${one} itself, again after every change, not estimated — ${plural(files, "file")}.` : `Measured from the stores themselves, again after every change, not estimated — ${plural(corpus.length, "store")}, ${plural(files, "file")}.` }),
+    // Counts only once something is measured: "0 stores, 0 files" over a
+    // store being measured is the zero this page must not show.
+    el("div", { class: "muted t-sm", text: `${one ? `Measured from ${one} itself` : "Measured from the stores themselves"}, again after every change, not estimated${pending ? "." : one ? ` — ${plural(files, "file")}.` : ` — ${plural(corpus.length, "store")}, ${plural(files, "file")}.`}` }),
     measuring.length ? el("div", { class: "notice" }, el("span", { class: "sub", text: `Measuring ${measuring.map((m) => m.store).join(", ")} — the figures appear here when it is done.` })) : null,
     stale.length ? el("div", { class: "notice" }, el("span", { class: "sub", text: `${stale.map((m) => m.store).join(", ")} measured before the run now going; measured again when it ends.` })) : null,
     errs.length ? el("div", { class: "notice red" }, el("span", { class: "sub", text: `${errs.map((e) => e.store).join(", ")} could not be measured: ${errs[0].error}` })) : null,
