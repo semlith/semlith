@@ -1641,7 +1641,10 @@ const SOURCES = {
   graphpeek: () => `/api/graph?${new URLSearchParams({ store: (graphPeekFor = graphStore()), limit: "12" })}`,
   graphmap: () => `/api/map?${new URLSearchParams({ store: (graphMapFor = graphStore()), shown: "12" })}`,
   coverage: "/api/stores?coverage=1",
+  storecorpus: () => `/api/corpus?${new URLSearchParams({ store: (storeCorpusFor = state.route.parts[0] || "") })}`,
 };
+// The store the last one-store corpus read was for.
+let storeCorpusFor = "";
 
 const data = {};
 const loading = {};
@@ -1649,15 +1652,23 @@ const loadedAt = {};
 
 function load(key, force) {
   if (!force && data[key] !== undefined) return Promise.resolve(data[key]);
-  if (loading[key] && !force) return loading[key];
+  // A forced load still waiting for its turn has not asked yet, so it reads
+  // from later than this caller's change too: it is shared, not stacked. A
+  // live page forcing the same key every second would otherwise queue a read
+  // per second behind a slow one (the corpus figures of a large store).
+  if (loading[key] && (!force || loading[key].queued)) return loading[key];
   // A forced load is a read from now: a request already in flight left
   // before it, so its answer may predate whatever made the caller force
   // (a store just created). It waits that request out, so answers still land
   // in order, then asks again. A plain load shares the one in flight.
-  const before = force && loading[key] ? loading[key].catch(() => {}) : Promise.resolve();
+  const waits = force && loading[key];
+  const before = waits ? loading[key].catch(() => {}) : Promise.resolve();
   // A source may depend on the page (the graph's store): then it is a function.
   const p = before
-    .then(() => api(typeof SOURCES[key] === "function" ? SOURCES[key]() : SOURCES[key]))
+    .then(() => {
+      p.queued = false;
+      return api(typeof SOURCES[key] === "function" ? SOURCES[key]() : SOURCES[key]);
+    })
     .then((value) => {
       data[key] = value;
       loadedAt[key] = Date.now();
@@ -1669,6 +1680,7 @@ function load(key, force) {
     .finally(() => {
       if (loading[key] === p) delete loading[key];
     });
+  p.queued = !!waits;
   loading[key] = p;
   return p;
 }
@@ -1746,6 +1758,9 @@ function noteAbout(about) {
  * asks nothing. No view starts a timer of its own. */
 const live = { seen: {}, timer: null };
 
+/** The sources of Inside the index: every store's figures, and one store's. */
+const CORPUS_KEYS = ["corpus", "storecorpus"];
+
 const DOMAIN_KEYS = {
   stores: ["stores", "refused", "decisions"],
   runs: ["runs"],
@@ -1777,10 +1792,21 @@ async function pollChanges() {
   if (!moved.length) return;
   const keys = new Set();
   for (const d of moved) for (const k of DOMAIN_KEYS[d] || []) if (data[k] !== undefined || k === "stores" || k === "runs") keys.add(k);
-  // The figures that are expensive to read are dropped rather than refetched:
-  // the next page that wants them reads them again.
+  // The corpus figures are expensive to read. The page that shows them reads
+  // them again on any change to a store, a run or an event, and `refresh`
+  // loads them before it repaints, so it never draws from a list just
+  // dropped: until 0.52.0 a Stores change deleted them and the open page
+  // repainted every tile as 0 until a reload. Every other page drops them
+  // and the next visit reads them again.
+  const view = VIEWS[state.route.page];
+  const reading = view && view.needs ? view.needs(state.route) : [];
+  if (moved.some((d) => d === "stores" || d === "events" || d === "runs")) {
+    for (const k of CORPUS_KEYS) {
+      if (reading.includes(k)) keys.add(k);
+      else if (moved.includes("stores")) delete data[k];
+    }
+  }
   if (moved.includes("stores")) {
-    delete data.corpus;
     delete data.coverage;
     if (state.route.page === "store") keys.add("detail");
     else delete data.detail;
@@ -5463,7 +5489,7 @@ const storesUi = keepState("stores", { filter: "", kind: "all" });
 
 VIEWS.stores = {
   needs: (route) => (route.parts[0] === "inside" ? ["stores", "coverage", "corpus", "ledger"] : ["stores", "runs", "refused"]),
-  live: ["stores", "runs", "refused"],
+  live: ["stores", "runs", "refused", "corpus"],
   render(route) {
     const tab = route.parts[0] === "inside" ? "inside" : "list";
     const all = data.stores?.stores || [];
@@ -5484,7 +5510,7 @@ VIEWS.stores = {
         tab,
         (t) => go("stores", t === "list" ? undefined : t),
       ),
-      tab === "list" ? storesList() : insideIndex(),
+      tab === "list" ? storesList() : insideIndex(data.corpus?.stores),
     );
   },
 };
@@ -5651,9 +5677,18 @@ function insideSources() {
   return el("div", { class: "card inside-sources" }, el("div", { class: "card-h" }, el("span", { class: "card-t grow", text: "Sources" }), meta(`${plural(list.length, "source")} · ${plural(storesAll.length, "store")}`)), g.node);
 }
 
-function insideIndex() {
-  const corpus = (data.corpus?.stores || []).filter((c) => !c.error && !c.measuring);
-  const measuring = (data.corpus?.stores || []).filter((c) => c.measuring);
+/** Inside the index over corpus rows: every store's on Stores, or one store's
+ * on its own tab (`one` names it). One function draws both, so the two pages
+ * cannot drift apart. */
+function insideIndex(list, one) {
+  const all = list || [];
+  const corpus = all.filter((c) => !c.error && !c.measuring);
+  const measuring = all.filter((c) => c.measuring);
+  // Measured before a run that is still going: shown, and said to be.
+  const stale = corpus.filter((c) => c.stale);
+  // Nothing measured yet: the tiles say so rather than count it as 0.
+  const pending = !corpus.length && measuring.length > 0;
+  const fig = (v) => (pending ? "measuring" : v);
   const sum = (k) => corpus.reduce((a, c) => a + (c[k] || 0), 0);
   const files = sum("files");
   const lines = sum("lines");
@@ -5687,7 +5722,7 @@ function insideIndex() {
   for (const c of corpus) for (const u of c.ambiguous_worst || []) dups[u.name] = (dups[u.name] || 0) + u.count;
   const months = {};
   for (const c of corpus) for (const m of c.months || []) months[m.month] = (months[m.month] || 0) + m.chunks;
-  const runsDone = (data.runs?.history || []).length;
+  const runsDone = (data.runs?.history || []).filter((h) => !one || h.store === one).length;
   const median = Math.max(0, ...corpus.map((c) => c.median_query_ms || 0));
   const ledger = data.ledger || {};
   const comment = sum("comment_lines");
@@ -5700,22 +5735,31 @@ function insideIndex() {
   }
   const maxMonth = Math.max(1, ...ago12.map((m) => months[m] || 0));
   const fmtDay = (unix) => (isFinite(unix) && unix ? new Date(unix * 1000).toLocaleDateString() : "—");
-  const errs = (data.corpus?.stores || []).filter((c) => c.error);
+  const errs = all.filter((c) => c.error);
+  const head = [
+    el("div", { class: "muted t-sm", text: one ? `Measured from ${one} itself, again after every change, not estimated — ${plural(files, "file")}.` : `Measured from the stores themselves, again after every change, not estimated — ${plural(corpus.length, "store")}, ${plural(files, "file")}.` }),
+    measuring.length ? el("div", { class: "notice" }, el("span", { class: "sub", text: `Measuring ${measuring.map((m) => m.store).join(", ")} — the figures appear here when it is done.` })) : null,
+    stale.length ? el("div", { class: "notice" }, el("span", { class: "sub", text: `${stale.map((m) => m.store).join(", ")} measured before the run now going; measured again when it ends.` })) : null,
+    errs.length ? el("div", { class: "notice red" }, el("span", { class: "sub", text: `${errs.map((e) => e.store).join(", ")} could not be measured: ${errs[0].error}` })) : null,
+  ];
+  // A store that could not be measured, and nothing else: its error is the page.
+  if (!corpus.length && !measuring.length && errs.length) return el("div", { class: "stack" }, head);
+  const tiles = el(
+    "div",
+    { class: "q4" },
+    kpi("Lines of code", fig(n(lines)), "counted, comments and blanks separated out"),
+    kpi("Words indexed", fig(n(words)), "code, prose, slides, sheets and notebooks"),
+    kpi("If it were printed", fig(`${n(pages)} pp`), median ? `a stack of A4 you can search in ${(median / 1000).toFixed(1)} s` : "at 500 words a page"),
+    kpi("Reading time", fig(reading), "non-stop at 250 words a minute"),
+  );
+  if (pending) return el("div", { class: "stack" }, head, one ? null : insideSources(), tiles, el("div", { class: "card pad muted t-sm", text: "The language mix, the prose, the shape of the code and the graph appear here when the measure is done." }));
+  const v = one ? (store(one) || {}).savings : null;
   return el(
     "div",
     { class: "stack" },
-    el("div", { class: "muted t-sm", text: `Measured from the stores themselves, again after every change, not estimated — ${plural(corpus.length, "store")}, ${plural(files, "file")}.` }),
-    measuring.length ? el("div", { class: "notice" }, el("span", { class: "sub", text: `Measuring ${measuring.map((m) => m.store).join(", ")} — the figures appear here when it is done.` })) : null,
-    errs.length ? el("div", { class: "notice red" }, el("span", { class: "sub", text: `${errs.map((e) => e.store).join(", ")} could not be measured: ${errs[0].error}` })) : null,
-    insideSources(),
-    el(
-      "div",
-      { class: "q4" },
-      kpi("Lines of code", n(lines), "counted, comments and blanks separated out"),
-      kpi("Words indexed", n(words), "code, prose, slides, sheets and notebooks"),
-      kpi("If it were printed", `${n(pages)} pp`, median ? `a stack of A4 you can search in ${(median / 1000).toFixed(1)} s` : "at 500 words a page"),
-      kpi("Reading time", reading, "non-stop at 250 words a minute"),
-    ),
+    head,
+    one ? null : insideSources(),
+    tiles,
     el(
       "div",
       { class: "split s-14-1-1 stretch" },
@@ -5764,8 +5808,8 @@ function insideIndex() {
         ["Newest write", last ? ago(last) : "—"],
         ["Median retrieval", median ? `${n(median)} ms` : "no retrieval yet"],
         ["Runs remembered", String(runsDone)],
-        ["Stores", String(corpus.length)],
-      ]),
+        one ? null : ["Stores", String(corpus.length)],
+      ].filter(Boolean)),
       factCard("What the graph holds", [
         ["Symbols", n(symbols)],
         ["Settled edges", pct(settled, edgesAll)],
@@ -5796,7 +5840,7 @@ function insideIndex() {
       el(
         "div",
         { class: "card pad" },
-        el("div", { class: "row base" }, el("span", { class: "card-t grow", text: "Graph health" }), el("span", { class: "t-mono-sm", text: "call edges, every open store" })),
+        el("div", { class: "row base" }, el("span", { class: "card-t grow", text: "Graph health" }), el("span", { class: "t-mono-sm", text: one ? "call edges, this store" : "call edges, every open store" })),
         el(
           "div",
           { class: "segbar" },
@@ -5839,7 +5883,9 @@ function insideIndex() {
       { class: "auto-fit m240" },
       blurb(`${n(chars)} characters`, "Every keystroke in the corpus, kept on this machine and nowhere else."),
       blurb(median ? `${(median / 1000).toFixed(1)} s median` : "no retrieval yet", "The middle of every retrieval this machine has recorded — by meaning, not just words."),
-      blurb(ledger.ratio ? `${ledger.ratio.toFixed(1)}× fewer tokens` : "no savings yet", ledger.ratio ? `What agents read versus reading those files whole · coverage ${ledger.coverage}% · ${ledger.tier}` : "Counted once an agent asks something."),
+      one
+        ? blurb(v && v.total ? `${short(v.net_tokens)} tokens saved` : "no savings yet", v && v.total ? `What agents read from ${one} versus reading those files whole · coverage ${v.coverage}% · ${v.tier}` : "Counted once an agent asks something.")
+        : blurb(ledger.ratio ? `${ledger.ratio.toFixed(1)}× fewer tokens` : "no savings yet", ledger.ratio ? `What agents read versus reading those files whole · coverage ${ledger.coverage}% · ${ledger.tier}` : "Counted once an agent asks something."),
     ),
   );
 }
@@ -5862,8 +5908,14 @@ function monthName(ym) {
 const sdUi = keepState("store", { glob: "", type: "all", lang: "all", view: "list", decQ: "", decOut: "all", decBy: "all", histOpen: {}, rename: {} }, ["rename"]);
 
 VIEWS.store = {
-  needs: () => ["stores", "runs", "refused", "decisions", "detail", "ledger"],
-  live: ["stores", "runs", "refused", "ledger"],
+  needs: (route) => {
+    if (route.parts[1] !== "inside") return ["stores", "runs", "refused", "decisions", "detail", "ledger"];
+    // Another store's figures are never drawn here: a cached answer for a
+    // different store is dropped, so this one is read before the tab draws.
+    if (storeCorpusFor !== route.parts[0]) delete data.storecorpus;
+    return ["stores", "runs", "refused", "decisions", "detail", "ledger", "storecorpus"];
+  },
+  live: ["stores", "runs", "refused", "ledger", "storecorpus"],
   // The Runs and Settings tabs draw synchronously, so a live update patches
   // them in place: the run card's buttons and a half-typed name survive it.
   morph: (route) => ["runs", "settings"].includes(route.parts[1]),
@@ -5899,6 +5951,7 @@ VIEWS.store = {
         [
           ["overview", "Overview"],
           ["files", "Files"],
+          ["inside", "Inside the index"],
           ["review", "Review", review || "", "amber"],
           ["runs", "Runs", r ? "1" : "", "blue"],
           ["settings", "Settings"],
@@ -5907,7 +5960,7 @@ VIEWS.store = {
         (t) => go("store", name, t === "overview" ? undefined : t),
       ),
     );
-    if (isEmpty && tab === "overview") {
+    if (isEmpty && (tab === "overview" || tab === "inside")) {
       const draft = (s.roots || []).length > 0;
       page.append(
         el(
@@ -5931,11 +5984,17 @@ VIEWS.store = {
           el("span", { class: "muted t-sm", text: s.files ? "What was indexed before the error is still searchable." : "Nothing from this store is searchable yet." }),
         ),
       );
-    const body = { overview: sdOverview, files: sdFiles, review: sdReview, runs: sdRuns, settings: sdSettings }[tab] || sdOverview;
+    const body = { overview: sdOverview, files: sdFiles, inside: sdInside, review: sdReview, runs: sdRuns, settings: sdSettings }[tab] || sdOverview;
     page.append(body(s, holder));
     return page;
   },
 };
+
+/** A store's Inside the index tab: the Stores page's cards over this store alone. */
+function sdInside(s) {
+  if (!s.files && !activeRun(s.name)) return el("div");
+  return insideIndex((data.storecorpus?.stores || []).filter((c) => c.store === s.name), s.name);
+}
 
 function sdOverview(s) {
   const asks = (data.ledger?.rows || []).filter((r) => r.store === s.name).slice(0, 6);
