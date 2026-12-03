@@ -299,7 +299,8 @@ function post(path, body) {
 
 const NUM = new Intl.NumberFormat("en-US");
 const n = (value) => NUM.format(Math.round(Number(value) || 0));
-const plural = (count, one, many) => `${n(count)} ${count === 1 ? one : many || `${one}s`}`;
+// Compares the rounded count, the one `n` prints, so 1.2 days reads "1 day".
+const plural = (count, one, many) => `${n(count)} ${Math.round(Number(count) || 0) === 1 ? one : many || `${one}s`}`;
 
 function pct(part, whole, digits) {
   if (!whole) return "0%";
@@ -457,21 +458,31 @@ function stillness() {
 }
 
 async function copy(text, word) {
+  const pressed = document.activeElement;
+  let copied = false;
   try {
     await navigator.clipboard.writeText(text);
+    copied = true;
   } catch (_) {
     const area = el("textarea", { class: "offscreen" });
     area.value = text;
     document.body.append(area);
     area.select();
+    // execCommand reports a refused copy by returning false, not by throwing.
     try {
-      document.execCommand("copy");
+      copied = document.execCommand("copy") === true;
     } catch (__) {
       /* nothing else to try */
     }
     area.remove();
+    // Selecting and removing the textarea leaves focus on nothing.
+    if (pressed && pressed.focus) pressed.focus();
   }
-  toast(word || "Copied");
+  if (copied) toast(word || "Copied");
+  // The toast is one line and clears itself after about five seconds, so only
+  // short single-line text is shown for the user to copy by hand.
+  else if (text.length <= 120 && !text.includes("\n")) toast(`Copy failed — select this and copy it by hand: ${text}`, true);
+  else toast("Copy failed, the browser blocked the clipboard", true);
 }
 
 function download(name, data, type) {
@@ -1056,15 +1067,49 @@ function moreButton(items, label) {
   return b;
 }
 
+/** The controls in a modal a keyboard user can reach, in tab order. */
+function focusables(scope) {
+  return [...scope.querySelectorAll("button, input, select, textarea, a[href], [tabindex]")].filter((x) => !x.disabled && x.tabIndex >= 0);
+}
+
+/* What an open modal owes the keyboard: the page behind it is inert, and Tab
+ * wraps between its controls rather than walking out. The returned function
+ * undoes both; the caller returns focus, since inert would refuse it. */
+function trapFocus(scrim) {
+  const root = document.getElementById("root");
+  const wasInert = root ? root.inert : false;
+  if (root) root.inert = true;
+  const onTab = (e) => {
+    if (e.key !== "Tab") return;
+    const stops = focusables(scrim);
+    if (!stops.length) return;
+    const at = stops.indexOf(document.activeElement);
+    if (e.shiftKey && at <= 0) {
+      e.preventDefault();
+      stops[stops.length - 1].focus();
+    } else if (!e.shiftKey && (at === -1 || at === stops.length - 1)) {
+      e.preventDefault();
+      stops[0].focus();
+    }
+  };
+  document.addEventListener("keydown", onTab, true);
+  return () => {
+    document.removeEventListener("keydown", onTab, true);
+    if (root) root.inert = wasInert;
+  };
+}
+
 /* The confirm modal. `ask` resolves true on OK and false on Cancel/Escape.
  * `extra` is a node shown under the body — a "also delete" option, a list. */
 function ask({ title, body, ok, cancel, danger, extra, wide }) {
   return new Promise((resolve) => {
     const before = document.activeElement;
     const keep = before && before.getAttribute ? before.getAttribute("data-keep") : null;
+    let untrap = null;
     const done = (value) => {
       scrim.remove();
       document.removeEventListener("keydown", onKey, true);
+      untrap();
       // Back to the control that opened it, or its redrawn copy.
       const back = before && before.isConnected ? before : keep ? document.querySelector(`[data-keep="${keep}"]`) : null;
       if (back && back.focus) back.focus();
@@ -1091,6 +1136,7 @@ function ask({ title, body, ok, cancel, danger, extra, wide }) {
     const scrim = el("div", { class: "modal-scrim" }, modal);
     document.body.append(scrim);
     document.addEventListener("keydown", onKey, true);
+    untrap = trapFocus(scrim);
     okButton.focus();
   });
 }
@@ -1595,7 +1641,10 @@ const SOURCES = {
   graphpeek: () => `/api/graph?${new URLSearchParams({ store: (graphPeekFor = graphStore()), limit: "12" })}`,
   graphmap: () => `/api/map?${new URLSearchParams({ store: (graphMapFor = graphStore()), shown: "12" })}`,
   coverage: "/api/stores?coverage=1",
+  storecorpus: () => `/api/corpus?${new URLSearchParams({ store: (storeCorpusFor = state.route.parts[0] || "") })}`,
 };
+// The store the last one-store corpus read was for.
+let storeCorpusFor = "";
 
 const data = {};
 const loading = {};
@@ -1603,15 +1652,23 @@ const loadedAt = {};
 
 function load(key, force) {
   if (!force && data[key] !== undefined) return Promise.resolve(data[key]);
-  if (loading[key] && !force) return loading[key];
+  // A forced load still waiting for its turn has not asked yet, so it reads
+  // from later than this caller's change too: it is shared, not stacked. A
+  // live page forcing the same key every second would otherwise queue a read
+  // per second behind a slow one (the corpus figures of a large store).
+  if (loading[key] && (!force || loading[key].queued)) return loading[key];
   // A forced load is a read from now: a request already in flight left
   // before it, so its answer may predate whatever made the caller force
   // (a store just created). It waits that request out, so answers still land
   // in order, then asks again. A plain load shares the one in flight.
-  const before = force && loading[key] ? loading[key].catch(() => {}) : Promise.resolve();
+  const waits = force && loading[key];
+  const before = waits ? loading[key].catch(() => {}) : Promise.resolve();
   // A source may depend on the page (the graph's store): then it is a function.
   const p = before
-    .then(() => api(typeof SOURCES[key] === "function" ? SOURCES[key]() : SOURCES[key]))
+    .then(() => {
+      p.queued = false;
+      return api(typeof SOURCES[key] === "function" ? SOURCES[key]() : SOURCES[key]);
+    })
     .then((value) => {
       data[key] = value;
       loadedAt[key] = Date.now();
@@ -1623,6 +1680,7 @@ function load(key, force) {
     .finally(() => {
       if (loading[key] === p) delete loading[key];
     });
+  p.queued = !!waits;
   loading[key] = p;
   return p;
 }
@@ -1644,6 +1702,13 @@ function holdPausing(value) {
 
 function loadMany(keys, force) {
   return Promise.all(keys.map((k) => load(k, force).catch((e) => ({ __error: e }))));
+}
+
+// The error of a key that answered with one and has no data to draw from. A
+// page shows it, rather than the empty state a missing answer would look like.
+function loadFailure(data, keys, results) {
+  const i = keys.findIndex((k, n) => data[k] === undefined && results[n] && results[n].__error);
+  return i < 0 ? null : results[i].__error;
 }
 
 const cached = (keys) => keys.every((k) => data[k] !== undefined);
@@ -1693,6 +1758,9 @@ function noteAbout(about) {
  * asks nothing. No view starts a timer of its own. */
 const live = { seen: {}, timer: null };
 
+/** The sources of Inside the index: every store's figures, and one store's. */
+const CORPUS_KEYS = ["corpus", "storecorpus"];
+
 const DOMAIN_KEYS = {
   stores: ["stores", "refused", "decisions"],
   runs: ["runs"],
@@ -1724,10 +1792,21 @@ async function pollChanges() {
   if (!moved.length) return;
   const keys = new Set();
   for (const d of moved) for (const k of DOMAIN_KEYS[d] || []) if (data[k] !== undefined || k === "stores" || k === "runs") keys.add(k);
-  // The figures that are expensive to read are dropped rather than refetched:
-  // the next page that wants them reads them again.
+  // The corpus figures are expensive to read. The page that shows them reads
+  // them again on any change to a store, a run or an event, and `refresh`
+  // loads them before it repaints, so it never draws from a list just
+  // dropped: until 0.52.0 a Stores change deleted them and the open page
+  // repainted every tile as 0 until a reload. Every other page drops them
+  // and the next visit reads them again.
+  const view = VIEWS[state.route.page];
+  const drawn = view && view.needs ? view.needs(state.route) : [];
+  if (moved.some((d) => d === "stores" || d === "events" || d === "runs")) {
+    for (const k of CORPUS_KEYS) {
+      if (drawn.includes(k)) keys.add(k);
+      else if (moved.includes("stores")) delete data[k];
+    }
+  }
   if (moved.includes("stores")) {
-    delete data.corpus;
     delete data.coverage;
     if (state.route.page === "store") keys.add("detail");
     else delete data.detail;
@@ -1841,7 +1920,7 @@ function phaseLabel(phase, detail, lane) {
 /** The current phase's sentence. The engine says the drain's count once, as
  * the phase starts; the run's live backlog is what is still embedding now. */
 function liveDetail(run) {
-  return run.phase === "drain" && run.backlog != null ? `${n(run.backlog)} chunks still embedding` : run.phase_detail;
+  return run.phase === "drain" && run.backlog != null ? `${plural(run.backlog, "chunk")} still embedding` : run.phase_detail;
 }
 
 /** What a run is doing now, in one line: the phase and its sentence. An
@@ -2106,12 +2185,19 @@ async function render() {
   if (!cached(needs)) {
     fill(shell.main);
     pageLoader = openLoader(false, shell.main);
-    await loadMany(needs);
+    const results = await loadMany(needs);
     if (pageLoader) {
       pageLoader();
       pageLoader = null;
     }
     if (mine !== renderGen) return;
+    const failed = loadFailure(data, needs, results);
+    if (failed) {
+      // Nothing to draw: the page says why, and Retry asks the route again.
+      current = { node: null, live: [], onData: null };
+      fill(shell.main, el("div", { class: "page" }, errorBox(`This page could not load: ${failed.message}`), btn({ class: "btn", onclick: () => render() }, "Retry")));
+      return;
+    }
   } else {
     // Shown at once from the cache, and brought up to date behind it.
     const stale = needs.filter((k) => Date.now() - (loadedAt[k] || 0) > 4000);
@@ -2205,7 +2291,7 @@ function buildShell() {
       el("span", { class: "t hide-sm", text: "Ask the index a question" }),
       el("span", { class: "kbd hide-sm", text: "/" }),
     ),
-    btn({ class: "btn primary", onclick: () => openWizard() }, icon(I.plus, 14, { w: 2.2 }), el("span", { class: "hide-sm", text: "New store" })),
+    btn({ class: "btn primary", "aria-label": "New store", onclick: () => openWizard() }, icon(I.plus, 14, { w: 2.2 }), el("span", { class: "hide-sm", text: "New store" })),
     el("div", { class: "hide-xs" }, themeControl()),
   );
   const navGroups = NAV.map(([label, ids]) =>
@@ -2330,7 +2416,7 @@ function paintChrome() {
     const host = node.parentElement;
     host.setAttribute(
       "data-tip-rows",
-      id === "stores" && badges.stores ? (reviewN ? `to review::${badges.stores} files` : `status::${plural(errN, "store")} in error`) : id === "agents" && badges.agents ? "status::no agent registered yet" : "",
+      id === "stores" && badges.stores ? (reviewN ? `to review::${plural(badges.stores, "file")}` : `status::${plural(errN, "store")} in error`) : id === "agents" && badges.agents ? "status::no agent registered yet" : "",
     );
   }
   const run = activeRun();
@@ -2523,6 +2609,7 @@ async function adoptFlow() {
 /** A modal folder browser over `/api/dirs`, confined to home by the daemon. */
 function pickFolder({ title, ok, hint, start, confirm }) {
   return new Promise((resolve) => {
+    const opener = document.activeElement;
     let dir = start || "";
     let listing = null;
     const list = el("div", { class: "browse-grid" });
@@ -2538,13 +2625,16 @@ function pickFolder({ title, ok, hint, start, confirm }) {
       err,
       el("div", { class: "acts" }, btn({ class: "btn", onclick: () => done(null) }, "Cancel"), btn({ class: "btn primary", onclick: (e) => listing && choose(e.currentTarget) }, ok || "Use this folder")),
     );
-    // Closed by Cancel, its close button or Escape only: a click outside, or
-    // one that starts inside and ends outside, is not a choice.
+    // Closed by Cancel or Escape only: a click outside, or one that starts
+    // inside and ends outside, is not a choice.
     const scrim = el("div", { class: "modal-scrim" }, modal);
     const onKey = (e) => e.key === "Escape" && done(null);
+    let untrap = null;
     function done(v) {
       scrim.remove();
       document.removeEventListener("keydown", onKey, true);
+      untrap();
+      if (opener && opener.isConnected && opener.focus) opener.focus();
       resolve(v);
     }
     async function choose(button) {
@@ -2580,12 +2670,19 @@ function pickFolder({ title, ok, hint, start, confirm }) {
               ),
             ),
         );
+        // A redraw can disable or remove the control that had focus (Up is
+        // disabled at the top folder); the dialog keeps a keyboard user on its
+        // first live control rather than on a dead one or the page.
+        const stops = focusables(modal);
+        if (!stops.includes(document.activeElement) && stops[0]) stops[0].focus();
       } catch (e) {
         fill(err, errorBox(e.message));
       }
     }
     document.body.append(scrim);
     document.addEventListener("keydown", onKey, true);
+    untrap = trapFocus(scrim);
+    up.focus();
     open(dir);
   });
 }
@@ -3366,6 +3463,7 @@ function wizardScreen() {
     const input = el("input", {
       value: w.pathDraft,
       placeholder: "~/work/api — Enter adds it, several lines add several",
+      "aria-label": "Folder path",
       spellcheck: "false",
       "data-keep": "wz-path",
       oninput: (e) => {
@@ -3456,6 +3554,7 @@ function wizardScreen() {
     const input = el("input", {
       value: w.urlDraft,
       placeholder: "A web address: a page, a PDF or a file on GitHub",
+      "aria-label": "Web address",
       spellcheck: "false",
       "data-keep": "wz-url",
       oninput: (e) => {
@@ -3643,7 +3742,7 @@ function wizardScreen() {
         el("div", { class: "row base" }, el("span", { class: "card-t grow", text: `Scanning ${plural(w.sources.filter((s) => s.type !== "url").length, "source")}` }), el("span", { class: "mono t-b", text: `${Math.floor(p)}%` })),
         (() => {
           const b = bar(p, "h8");
-          b.setAttribute("data-tip", `Scan · stage ${Math.min(shown + 1, SCAN_STAGES.length)} of ${SCAN_STAGES.length}${total ? ` · ${n(scanned)} of ${n(total)} files` : ""} · ${Math.floor(p)} %`);
+          b.setAttribute("data-tip", `Scan · stage ${Math.min(shown + 1, SCAN_STAGES.length)} of ${SCAN_STAGES.length}${total ? ` · ${n(scanned)} of ${plural(total, "file")}` : ""} · ${Math.floor(p)}%`);
           b.setAttribute("data-tip-rows", stages.map((s) => `${s[0]}::${s[1] ? "done" : s[2] ? s[3] : "waiting"}`).join("||"));
           return b;
         })(),
@@ -4180,7 +4279,7 @@ function wizardScreen() {
             "div",
             { class: "done-banner" },
             el("span", { class: "ic" }, icon(I.check, 17, { w: 2.6 })),
-            el("div", { class: "col gap2 grow" }, el("span", { class: "t", text: `${name} is ready` }), el("span", { class: "l", text: `${plural(files, "file")} indexed · ${n(chunks)} chunks${s && s.disk ? ` · ${bytes(s.disk.total)}` : ""}${w.watchAfter ? " · watching for changes" : ""}` })),
+            el("div", { class: "col gap2 grow" }, el("span", { class: "t", text: `${name} is ready` }), el("span", { class: "l", text: `${plural(files, "file")} indexed · ${plural(chunks, "chunk")}${s && s.disk ? ` · ${bytes(s.disk.total)}` : ""}${w.watchAfter ? " · watching for changes" : ""}` })),
           ),
       el(
         "div",
@@ -4348,7 +4447,7 @@ function wizardScreen() {
         ? ["INDEX", step < 3 ? "not started" : "after the scan", false, true]
         : [
             "INDEX",
-            R.length ? (live ? `${Math.floor(runPct(live))}% · ${live.status}` : `${n(R.reduce((a, r) => a + (r.indexed || 0), 0))} files · ready`) : step >= 4 ? `${n(P.embed + P.accepted)} files${estimate(P) ? ` · ${spellAbout(Math.max(60000, estimate(P).ms))}` : ""}` : "not started",
+            R.length ? (live ? `${Math.floor(runPct(live))}% · ${live.status}` : `${plural(R.reduce((a, r) => a + (r.indexed || 0), 0), "file")} · ready`) : step >= 4 ? `${plural(P.embed + P.accepted, "file")}${estimate(P) ? ` · ${spellAbout(Math.max(60000, estimate(P).ms))}` : ""}` : "not started",
             R.length && !live,
             !R.length && step < 4,
           ],
@@ -4615,11 +4714,11 @@ function logParts(ev) {
     submitted: ev.ahead ? `waiting — ${plural(ev.ahead, "run")} ahead of this one` : "submitted",
     queued: ev.ahead ? `waiting for ${ev.store}'s writer — ${plural(ev.ahead, "job")} ahead` : "waiting for the store's writer",
     started: "walking the tree and hashing what it finds",
-    slice: `${n(ev.remaining)} paths left; giving the watcher a turn`,
+    slice: `${plural(ev.remaining, "path")} left; giving the watcher a turn`,
     paused: "held between files — the writer is still this run's",
     resumed: "carrying on",
     error: ev.error || "failed",
-    done: ev.dequeued ? "removed from the queue before it started; nothing was indexed" : ev.stopped ? "stopped — everything this run embedded was undone" : `${n(ev.indexed)} indexed, ${n(ev.unchanged)} unchanged, ${n(ev.skipped)} skipped, ${n(ev.removed)} removed, ${n(ev.chunks)} chunks`,
+    done: ev.dequeued ? "removed from the queue before it started; nothing was indexed" : ev.stopped ? "stopped — everything this run embedded was undone" : `${n(ev.indexed)} indexed, ${n(ev.unchanged)} unchanged, ${n(ev.skipped)} skipped, ${n(ev.removed)} removed, ${plural(ev.chunks, "chunk")}`,
   }[ev.event];
   return [when, ev.event || "", text || ev.text || "", ev.event === "error" ? "bad" : ev.event === "done" ? "ok" : "info"];
 }
@@ -4766,8 +4865,8 @@ function runStatusLine(r) {
 /** What the run's own bar measures, with its numbers. */
 function runBarTip(r) {
   const p = Math.floor(runPct(r));
-  const what = r.expected_chunks ? `${n(r.chunks || 0)} of ${n(r.expected_chunks)} chunks embedded` : r.total ? `${n(r.scanned || 0)} of ${n(r.total)} files read` : "starting";
-  return `${r.store} · index run · ${what} · ${p} %`;
+  const what = r.expected_chunks ? `${n(r.chunks || 0)} of ${plural(r.expected_chunks, "chunk")} embedded` : r.total ? `${n(r.scanned || 0)} of ${plural(r.total, "file")} read` : "starting";
+  return `${r.store} · index run · ${what} · ${p}%`;
 }
 
 /** The Pipeline panel: four lanes in a fixed order and shape — Read, Chunk,
@@ -4784,7 +4883,7 @@ function pipeline(r, startStep) {
       "div",
       { class: `pipe-row${opts && opts.sub ? " sub" : ""}`, "data-lane": key, hidden: opts && opts.hide ? true : null },
       el("span", { class: "pipe-k", text: label }),
-      whole === null ? el("span", { class: "pipe-bar none" }) : bar(v, "h6 pipe-bar", `${label} · ${n(part)} of ${n(whole)} ${unit} · ${Math.floor(v)} %`),
+      whole === null ? el("span", { class: "pipe-bar none" }) : bar(v, "h6 pipe-bar", `${label} · ${n(part)} of ${n(whole)} ${unit} · ${Math.floor(v)}%`),
       el("span", { class: "pipe-v", text, "data-tip": text }),
     );
   };
@@ -4798,8 +4897,8 @@ function pipeline(r, startStep) {
   return el(
     "div",
     { class: "pipe", role: "tabpanel", "aria-label": "Pipeline" },
-    lane("read", "Read", r.scanned || 0, r.total || 0, "files", r.total ? `${n(r.scanned)} / ${n(r.total)} files` : "counting files…"),
-    lane("chunk", "Chunk", r.rows || 0, exp, "chunks made", `${n(r.rows || 0)} chunks made`),
+    lane("read", "Read", r.scanned || 0, r.total || 0, "files", r.total ? `${n(r.scanned)} / ${plural(r.total, "file")}` : "counting files…"),
+    lane("chunk", "Chunk", r.rows || 0, exp, "chunks made", `${plural(r.rows || 0, "chunk")} made`),
     lane("embed", "Embed", r.chunks || 0, exp, "chunks", exp ? `${n(r.chunks || 0)} / ${n(exp)}` : n(r.chunks || 0)),
     lane("images", "images", r.images || 0, r.images_total || 0, "images", `${n(r.images || 0)} / ${n(r.images_total || 0)}`, { sub: true, hide: !r.images_total }),
     write,
@@ -5204,7 +5303,7 @@ VIEWS.home = {
       "div",
       { class: "q4" },
       kpi("Stores", String(stores.length), running.length ? `${plural(running.length, "run")} going now` : reviewing.length ? `${plural(reviewing.length, "store")} ${reviewing.length === 1 ? "needs" : "need"} a review` : stores.length ? "all fresh and watched" : "none yet", { onclick: () => go("stores") }),
-      kpi("Files indexed", n(files), `${n(chunks)} chunks`, { onclick: () => go("stores") }),
+      kpi("Files indexed", n(files), plural(chunks, "chunk"), { onclick: () => go("stores") }),
       kpi("Agents connected", String(connectedCount()), connectedCount() ? (lastQuery ? `${lastQuery.client} asked ${ago(lastQuery.at)}` : "waiting for a first query") : registered.length ? `${plural(registered.length, "client")} registered · none talking now` : `${plural(found.length, "client")} found on this machine`, { onclick: () => go("agents") }),
       kpi("Fewer tokens", ledger.ratio ? `${ledger.ratio.toFixed(1)}×` : "—", ledger.ratio ? `than reading those files whole · coverage ${ledger.coverage}% · ${ledger.tier}` : "counted once an agent asks something", { onclick: () => go("ledger") }),
     );
@@ -5234,7 +5333,7 @@ VIEWS.home = {
             : el("div", { class: "empty" }, "No store yet. ", lnk("Create one", () => openWizard({}))),
         ),
       ),
-      el("div", { class: "card-foot", text: `${plural(all.length, "store")} · ${n(files)} files · ${n(chunks)} chunks${disk ? ` · ${bytes(disk)} on disk` : ""}` }),
+      el("div", { class: "card-foot", text: `${plural(all.length, "store")} · ${plural(files, "file")} · ${plural(chunks, "chunk")}${disk ? ` · ${bytes(disk)} on disk` : ""}` }),
     );
 
     const rowsList = (ledger.rows || []).slice(0, 6);
@@ -5390,7 +5489,7 @@ const storesUi = keepState("stores", { filter: "", kind: "all" });
 
 VIEWS.stores = {
   needs: (route) => (route.parts[0] === "inside" ? ["stores", "coverage", "corpus", "ledger"] : ["stores", "runs", "refused"]),
-  live: ["stores", "runs", "refused"],
+  live: ["stores", "runs", "refused", "corpus"],
   render(route) {
     const tab = route.parts[0] === "inside" ? "inside" : "list";
     const all = data.stores?.stores || [];
@@ -5411,7 +5510,7 @@ VIEWS.stores = {
         tab,
         (t) => go("stores", t === "list" ? undefined : t),
       ),
-      tab === "list" ? storesList() : insideIndex(),
+      tab === "list" ? storesList() : insideIndex(data.corpus?.stores),
     );
   },
 };
@@ -5473,7 +5572,7 @@ function storesList() {
         { label: "Kind" },
       ),
       el("span", { class: "spacer" }),
-      el("span", { class: "t-mono-sm", text: `${n(files)} files · ${n(chunks)} chunks` }),
+      el("span", { class: "t-mono-sm", text: `${plural(files, "file")} · ${plural(chunks, "chunk")}` }),
     ),
     el(
       "div",
@@ -5578,9 +5677,18 @@ function insideSources() {
   return el("div", { class: "card inside-sources" }, el("div", { class: "card-h" }, el("span", { class: "card-t grow", text: "Sources" }), meta(`${plural(list.length, "source")} · ${plural(storesAll.length, "store")}`)), g.node);
 }
 
-function insideIndex() {
-  const corpus = (data.corpus?.stores || []).filter((c) => !c.error && !c.measuring);
-  const measuring = (data.corpus?.stores || []).filter((c) => c.measuring);
+/** Inside the index over corpus rows: every store's on Stores, or one store's
+ * on its own tab (`one` names it). One function draws both, so the two pages
+ * cannot drift apart. */
+function insideIndex(list, one) {
+  const all = list || [];
+  const corpus = all.filter((c) => !c.error && !c.measuring);
+  const measuring = all.filter((c) => c.measuring);
+  // Measured before a run that is still going: shown, and said to be.
+  const stale = corpus.filter((c) => c.stale);
+  // Nothing measured yet: the tiles say so rather than count it as 0.
+  const pending = !corpus.length && measuring.length > 0;
+  const fig = (v) => (pending ? "measuring" : v);
   const sum = (k) => corpus.reduce((a, c) => a + (c[k] || 0), 0);
   const files = sum("files");
   const lines = sum("lines");
@@ -5592,6 +5700,8 @@ function insideIndex() {
   const top = langList.slice(0, 8);
   const pages = Math.round(words / 500);
   const minutes = words / 250;
+  // Minutes under an hour: "0 hours" says nothing about a small store.
+  const reading = minutes > 1440 ? plural(minutes / 1440, "day") : minutes >= 60 ? plural(minutes / 60, "hour") : plural(minutes, "minute");
   const kinds = {};
   for (const c of corpus) for (const k of c.kinds || []) {
     const cur = (kinds[k.name] = kinds[k.name] || { count: 0, units: 0, unit: k.unit });
@@ -5612,7 +5722,7 @@ function insideIndex() {
   for (const c of corpus) for (const u of c.ambiguous_worst || []) dups[u.name] = (dups[u.name] || 0) + u.count;
   const months = {};
   for (const c of corpus) for (const m of c.months || []) months[m.month] = (months[m.month] || 0) + m.chunks;
-  const runsDone = (data.runs?.history || []).length;
+  const runsDone = (data.runs?.history || []).filter((h) => !one || h.store === one).length;
   const median = Math.max(0, ...corpus.map((c) => c.median_query_ms || 0));
   const ledger = data.ledger || {};
   const comment = sum("comment_lines");
@@ -5625,29 +5735,40 @@ function insideIndex() {
   }
   const maxMonth = Math.max(1, ...ago12.map((m) => months[m] || 0));
   const fmtDay = (unix) => (isFinite(unix) && unix ? new Date(unix * 1000).toLocaleDateString() : "—");
-  const errs = (data.corpus?.stores || []).filter((c) => c.error);
+  const errs = all.filter((c) => c.error);
+  const head = [
+    // Counts only once something is measured: "0 stores, 0 files" over a
+    // store being measured is the zero this page must not show.
+    el("div", { class: "muted t-sm", text: `${one ? `Measured from ${one} itself` : "Measured from the stores themselves"}, again after every change, not estimated${pending ? "." : one ? ` — ${plural(files, "file")}.` : ` — ${plural(corpus.length, "store")}, ${plural(files, "file")}.`}` }),
+    measuring.length ? el("div", { class: "notice" }, el("span", { class: "sub", text: `Measuring ${measuring.map((m) => m.store).join(", ")} — the figures appear here when it is done.` })) : null,
+    stale.length ? el("div", { class: "notice" }, el("span", { class: "sub", text: `${stale.map((m) => m.store).join(", ")} measured before the run now going; measured again when it ends.` })) : null,
+    errs.length ? el("div", { class: "notice red" }, el("span", { class: "sub", text: `${errs.map((e) => e.store).join(", ")} could not be measured: ${errs[0].error}` })) : null,
+  ];
+  // A store that could not be measured, and nothing else: its error is the page.
+  if (!corpus.length && !measuring.length && errs.length) return el("div", { class: "stack" }, head);
+  const tiles = el(
+    "div",
+    { class: "q4" },
+    kpi("Lines of code", fig(n(lines)), "counted, comments and blanks separated out"),
+    kpi("Words indexed", fig(n(words)), "code, prose, slides, sheets and notebooks"),
+    kpi("If it were printed", fig(`${n(pages)} pp`), median ? `a stack of A4 you can search in ${(median / 1000).toFixed(1)} s` : "at 500 words a page"),
+    kpi("Reading time", fig(reading), "non-stop at 250 words a minute"),
+  );
+  if (pending) return el("div", { class: "stack" }, head, one ? null : insideSources(), tiles, el("div", { class: "card pad muted t-sm", text: "The language mix, the prose, the shape of the code and the graph appear here when the measure is done." }));
+  const v = one ? (store(one) || {}).savings : null;
   return el(
     "div",
     { class: "stack" },
-    el("div", { class: "muted t-sm", text: `Measured from the stores themselves, again after every change, not estimated — ${plural(corpus.length, "store")}, ${n(files)} files.` }),
-    measuring.length ? el("div", { class: "notice" }, el("span", { class: "sub", text: `Measuring ${measuring.map((m) => m.store).join(", ")} — the figures appear here when it is done.` })) : null,
-    errs.length ? el("div", { class: "notice red" }, el("span", { class: "sub", text: `${errs.map((e) => e.store).join(", ")} could not be measured: ${errs[0].error}` })) : null,
-    insideSources(),
-    el(
-      "div",
-      { class: "q4" },
-      kpi("Lines of code", n(lines), "counted, comments and blanks separated out"),
-      kpi("Words indexed", n(words), "code, prose, slides, sheets and notebooks"),
-      kpi("If it were printed", `${n(pages)} pp`, median ? `a stack of A4 you can search in ${(median / 1000).toFixed(1)} s` : "at 500 words a page"),
-      kpi("Reading time", minutes > 1440 ? `${n(minutes / 1440)} days` : `${n(minutes / 60)} hours`, "non-stop at 250 words a minute"),
-    ),
+    head,
+    one ? null : insideSources(),
+    tiles,
     el(
       "div",
       { class: "split s-14-1-1 stretch" },
       el(
         "div",
         { class: "card pad span2" },
-        el("div", { class: "row base" }, el("span", { class: "card-t grow", text: "Language mix, by line" }), meta(`${n(lines)} lines · ${plural(langList.length, "language")}`)),
+        el("div", { class: "row base" }, el("span", { class: "card-t grow", text: "Language mix, by line" }), meta(`${plural(lines, "line")} · ${plural(langList.length, "language")}`)),
         el(
           "div",
           { class: "segbar" },
@@ -5681,16 +5802,16 @@ function insideIndex() {
         ["Average line", lines ? `${Math.round(chars / lines)} chars` : "—"],
         ["Comment lines", pct(comment, lines)],
         ["Blank lines", pct(blank, lines)],
-        ["Deepest path", `${Math.max(0, ...corpus.map((c) => c.deepest_path || 0))} folders`],
-        ["Longest file", longest ? `${n(longest.lines)} lines` : "—"],
+        ["Deepest path", plural(Math.max(0, ...corpus.map((c) => c.deepest_path || 0)), "folder")],
+        ["Longest file", longest ? plural(longest.lines, "line") : "—"],
       ]),
       factCard("Time in the corpus", [
         ["First read", fmtDay(first)],
         ["Newest write", last ? ago(last) : "—"],
         ["Median retrieval", median ? `${n(median)} ms` : "no retrieval yet"],
         ["Runs remembered", String(runsDone)],
-        ["Stores", String(corpus.length)],
-      ]),
+        one ? null : ["Stores", String(corpus.length)],
+      ].filter(Boolean)),
       factCard("What the graph holds", [
         ["Symbols", n(symbols)],
         ["Settled edges", pct(settled, edgesAll)],
@@ -5721,7 +5842,7 @@ function insideIndex() {
       el(
         "div",
         { class: "card pad" },
-        el("div", { class: "row base" }, el("span", { class: "card-t grow", text: "Graph health" }), el("span", { class: "t-mono-sm", text: "call edges, every open store" })),
+        el("div", { class: "row base" }, el("span", { class: "card-t grow", text: "Graph health" }), el("span", { class: "t-mono-sm", text: one ? "call edges, this store" : "call edges, every open store" })),
         el(
           "div",
           { class: "segbar" },
@@ -5764,7 +5885,9 @@ function insideIndex() {
       { class: "auto-fit m240" },
       blurb(`${n(chars)} characters`, "Every keystroke in the corpus, kept on this machine and nowhere else."),
       blurb(median ? `${(median / 1000).toFixed(1)} s median` : "no retrieval yet", "The middle of every retrieval this machine has recorded — by meaning, not just words."),
-      blurb(ledger.ratio ? `${ledger.ratio.toFixed(1)}× fewer tokens` : "no savings yet", ledger.ratio ? `What agents read versus reading those files whole · coverage ${ledger.coverage}% · ${ledger.tier}` : "Counted once an agent asks something."),
+      one
+        ? blurb(v && v.total ? `${short(v.net_tokens)} tokens saved` : "no savings yet", v && v.total ? `What agents read from ${one} versus reading those files whole · coverage ${v.coverage}% · ${v.tier}` : "Counted once an agent asks something.")
+        : blurb(ledger.ratio ? `${ledger.ratio.toFixed(1)}× fewer tokens` : "no savings yet", ledger.ratio ? `What agents read versus reading those files whole · coverage ${ledger.coverage}% · ${ledger.tier}` : "Counted once an agent asks something."),
     ),
   );
 }
@@ -5787,8 +5910,14 @@ function monthName(ym) {
 const sdUi = keepState("store", { glob: "", type: "all", lang: "all", view: "list", decQ: "", decOut: "all", decBy: "all", histOpen: {}, rename: {} }, ["rename"]);
 
 VIEWS.store = {
-  needs: () => ["stores", "runs", "refused", "decisions", "detail", "ledger"],
-  live: ["stores", "runs", "refused", "ledger"],
+  needs: (route) => {
+    if (route.parts[1] !== "inside") return ["stores", "runs", "refused", "decisions", "detail", "ledger"];
+    // Another store's figures are never drawn here: a cached answer for a
+    // different store is dropped, so this one is read before the tab draws.
+    if (storeCorpusFor !== route.parts[0]) delete data.storecorpus;
+    return ["stores", "runs", "refused", "decisions", "detail", "ledger", "storecorpus"];
+  },
+  live: ["stores", "runs", "refused", "ledger", "storecorpus"],
   // The Runs and Settings tabs draw synchronously, so a live update patches
   // them in place: the run card's buttons and a half-typed name survive it.
   morph: (route) => ["runs", "settings"].includes(route.parts[1]),
@@ -5824,6 +5953,7 @@ VIEWS.store = {
         [
           ["overview", "Overview"],
           ["files", "Files"],
+          ["inside", "Inside the index"],
           ["review", "Review", review || "", "amber"],
           ["runs", "Runs", r ? "1" : "", "blue"],
           ["settings", "Settings"],
@@ -5832,7 +5962,7 @@ VIEWS.store = {
         (t) => go("store", name, t === "overview" ? undefined : t),
       ),
     );
-    if (isEmpty && tab === "overview") {
+    if (isEmpty && (tab === "overview" || tab === "inside")) {
       const draft = (s.roots || []).length > 0;
       page.append(
         el(
@@ -5856,11 +5986,17 @@ VIEWS.store = {
           el("span", { class: "muted t-sm", text: s.files ? "What was indexed before the error is still searchable." : "Nothing from this store is searchable yet." }),
         ),
       );
-    const body = { overview: sdOverview, files: sdFiles, review: sdReview, runs: sdRuns, settings: sdSettings }[tab] || sdOverview;
+    const body = { overview: sdOverview, files: sdFiles, inside: sdInside, review: sdReview, runs: sdRuns, settings: sdSettings }[tab] || sdOverview;
     page.append(body(s, holder));
     return page;
   },
 };
+
+/** A store's Inside the index tab: the Stores page's cards over this store alone. */
+function sdInside(s) {
+  if (!s.files && !activeRun(s.name)) return el("div");
+  return insideIndex((data.storecorpus?.stores || []).filter((c) => c.store === s.name), s.name);
+}
 
 function sdOverview(s) {
   const asks = (data.ledger?.rows || []).filter((r) => r.store === s.name).slice(0, 6);
@@ -5873,7 +6009,7 @@ function sdOverview(s) {
     el(
       "div",
       { class: "q4" },
-      kpi("Files", n(s.files || 0), s.files ? `read by ${plural(s.readers || readers.length, "reader")} · ${n(s.lines || 0)} lines` : "nothing yet"),
+      kpi("Files", n(s.files || 0), s.files ? `read by ${plural(s.readers || readers.length, "reader")} · ${plural(s.lines || 0, "line")}` : "nothing yet"),
       kpi("Chunks", n(s.chunks || 0), s.chunks ? "searchable on this machine" : "nothing indexed yet"),
       kpi("On disk", s.disk ? bytes(s.disk.total) : "—", reclaimable(s) ? `${bytes(reclaimable(s))} reclaimable` : "nothing to reclaim"),
       kpi("Saved for agents", v && v.total ? `${short(v.net_tokens)} tokens` : "—", v && v.total ? `coverage ${v.coverage}% · ${v.tier}` : "counted once an agent asks"),
@@ -6090,7 +6226,7 @@ const READER_EXTS = {
   pdf: ["pdf"],
   office: ["docx", "xlsx", "pptx", "odt", "ods", "odp", "rtf", "epub", "eml", "mbox"],
   image: ["png", "jpg", "jpeg", "gif", "webp"],
-  text: ["md", "txt", "rst", "csv", "json", "yaml", "yml", "toml", "html", "xml", "ipynb"],
+  text: ["md", "markdown", "txt", "rst", "csv", "tsv", "json", "yaml", "yml", "toml", "html", "htm", "xml", "ipynb"],
 };
 
 function relTo(s, path) {
@@ -6155,7 +6291,7 @@ function filesTree(s) {
     const items = [];
     for (const d of entry?.dirs || []) items.push(folder(where, under(d.name), d.name, plural(d.files, "file"), level));
     for (const f of entry?.files || []) {
-      const row = el("div", { class: "tree-row", title: `${where.root}/${under(f.name)}` }, el("span", { class: "c" }), el("span", { class: "grow", text: f.name }), el("span", { class: "m", text: f.lines ? `${n(f.lines)} lines · ${plural(f.symbols || 0, "symbol")}` : plural(f.chunks || 0, "chunk") }));
+      const row = el("div", { class: "tree-row", title: `${where.root}/${under(f.name)}` }, el("span", { class: "c" }), el("span", { class: "grow", text: f.name }), el("span", { class: "m", text: f.lines ? `${plural(f.lines, "line")} · ${plural(f.symbols || 0, "symbol")}` : plural(f.chunks || 0, "chunk") }));
       row.style.paddingLeft = `${14 + level * 20}px`;
       items.push(row);
     }
@@ -6247,9 +6383,13 @@ function sdReview(s, holder) {
   if (!(data.refused?.stores || []).some((x) => x.store === s.name) && !sdReview.asked[s.name]) {
     sdReview.asked[s.name] = true;
     loadMany(["refused", "decisions"], true)
-      .catch(() => {})
+      .then((r) => (sdReview.failed[s.name] = loadFailure(data, ["refused", "decisions"], r)))
       .finally(() => current.view === VIEWS.store && repaint());
     return el("div", { class: "stack" }, el("div", { class: "empty lg row gap10 review-loading", role: "status" }, el("span", { class: "spinner" }), "Reading what waits for you…"));
+  }
+  // The read failed with an error: say so, rather than "Nothing waits for you".
+  if (sdReview.failed[s.name] && !(data.refused?.stores || []).some((x) => x.store === s.name)) {
+    return el("div", { class: "stack" }, errorBox(`This could not load: ${sdReview.failed[s.name].message}`), btn({ class: "btn", onclick: () => { delete sdReview.asked[s.name]; delete sdReview.failed[s.name]; repaint(); } }, "Retry"));
   }
   const entry = decisionsOf(s.name);
   const rowsAll = entry.rows || [];
@@ -6440,6 +6580,7 @@ sdReview.sel = {};
 sdReview.risk = {};
 sdReview.bulk = {};
 sdReview.asked = {};
+sdReview.failed = {};
 
 /** A refusal row as a Decisions-table row, for a daemon that sends no table. */
 function decisionFromRow(r) {
@@ -6583,7 +6724,7 @@ function historyLog(s, logFile) {
       fill(
         foot,
         st.error ? el("span", { class: "muted t-xs", text: st.error }) : null,
-        st.loading ? el("span", { class: "muted t-xs", text: `Reading the log… ${n(st.lines.length)} lines so far` }) : st.more ? lnk(`Load more · ${n(st.lines.length)} lines read`, load) : el("span", { class: "muted t-xs", text: `${plural(st.lines.length, "line")} · the whole log` }),
+        st.loading ? el("span", { class: "muted t-xs", text: `Reading the log… ${plural(st.lines.length, "line")} so far` }) : st.more ? lnk(`Load more · ${plural(st.lines.length, "line")} read`, load) : el("span", { class: "muted t-xs", text: `${plural(st.lines.length, "line")} · the whole log` }),
       ),
   });
   view.classList.add("tall");
@@ -6685,7 +6826,7 @@ function runLine(h) {
   // claiming a time it did not measure.
   const took = ms ? ` · took ${spellTook(ms)}` : h.finished || h.finished_at ? " · took under a second" : "";
   const indexed = h.indexed ?? h.files_indexed ?? (typeof h.files === "number" ? h.files : 0);
-  return `${n(indexed)} indexed · ${n(h.chunks || 0)} chunks${took}`;
+  return `${n(indexed)} indexed · ${plural(h.chunks || 0, "chunk")}${took}`;
 }
 
 function stagesText(st) {
@@ -6903,7 +7044,7 @@ VIEWS.search = {
     );
     const scopeItems = () => [
       { label: "All stores", hint: plural(liveStores().length, "store"), checked: !sr.store, onclick: () => ((sr.store = ""), repaint(), sr.query && runSearch()) },
-      ...liveStores().map((s) => ({ label: s.name, hint: s.files ? `${n(s.files)} files` : "empty", checked: sr.store === s.name, onclick: () => ((sr.store = s.name), (sr.prefer = s.lean || sr.prefer), repaint(), sr.query && runSearch()) })),
+      ...liveStores().map((s) => ({ label: s.name, hint: s.files ? plural(s.files, "file") : "empty", checked: sr.store === s.name, onclick: () => ((sr.store = s.name), (sr.prefer = s.lean || sr.prefer), repaint(), sr.query && runSearch()) })),
       ...remoteStores().map((r) => ({ label: r.name, hint: r.badge, checked: sr.store === r.name, onclick: () => ((sr.store = r.name), repaint(), sr.query && runSearch()) })),
     ];
     setTimeout(() => input.focus(), 0);
@@ -6983,8 +7124,8 @@ VIEWS.search = {
                     { class: "dial" },
                     el("span", { class: "eyebrow", text: "RESULTS" }),
                     String(sr.k),
-                    btn({ class: "pm", "aria-label": "Fewer results", onclick: () => ((sr.k = Math.max(1, sr.k - 1)), repaint()) }, "−"),
-                    btn({ class: "pm", "aria-label": "More results", onclick: () => ((sr.k = Math.min(50, sr.k + 1)), repaint()) }, "+"),
+                    btn({ class: "pm", "aria-label": "Fewer results", onclick: () => ((sr.k = Math.max(1, sr.k - 1)), repaint(), sr.query && runSearch()) }, "−"),
+                    btn({ class: "pm", "aria-label": "More results", onclick: () => ((sr.k = Math.min(50, sr.k + 1)), repaint(), sr.query && runSearch()) }, "+"),
                   )
                 : null,
               sr.mode !== "exact"
@@ -7512,7 +7653,7 @@ VIEWS.graph = {
     const root = el("div", { class: "col fillpage grow min0" });
     root.style.height = "100%";
     const picker = btn(
-      { class: "btn", "aria-haspopup": "menu", "data-tip": "The graph shows one store at a time", onclick: () => menu.open(picker, stores.map((s) => ({ label: s.name, hint: `${n(s.files)} files`, checked: gr.store === s.name, onclick: () => ((gr.store = s.name), (gr.sel = ""), (gr.data = null), (gr.sym = null), (gr.map = null), (gr.br.out = null), (gr.pt.out = null), repaint()) })), { width: 220 }) },
+      { class: "btn", "aria-haspopup": "menu", "data-tip": "The graph shows one store at a time", onclick: () => menu.open(picker, stores.map((s) => ({ label: s.name, hint: plural(s.files, "file"), checked: gr.store === s.name, onclick: () => ((gr.store = s.name), (gr.sel = ""), (gr.data = null), (gr.sym = null), (gr.map = null), (gr.br.out = null), (gr.pt.out = null), repaint()) })), { width: 220 }) },
       el("span", { class: "muted", text: "in" }),
       el("span", { class: "mono t-m", text: gr.store || "no store" }),
       icon(I.chevDown, 12, { w: 2 }),
@@ -8931,7 +9072,7 @@ VIEWS.ledger = {
         kpi("Queries recorded", n(L.queries), `${plural(L.clients || 0, "client")}${lastRow ? ` · last ${ago(lastRow.at)}` : ""}${L.human?.queries ? ` · ${n(L.human.queries)} by hand, not counted` : ""}`),
         kpi("Fewer tokens", L.ratio ? `${L.ratio.toFixed(1)}×` : "—", L.ratio ? `than reading those files whole · coverage ${L.coverage}% · ${L.tier}` : "counted once an agent asks", { accent: !!L.ratio }),
         kpi("Net tokens not read", n(L.net_tokens), "whole-file less excerpt, rows with a hit"),
-        kpi("Zero-hit", `${zeroShare.toFixed(0)}%`, `${n(L.zero_hit)} queries the corpus could not answer`),
+        kpi("Zero-hit", `${zeroShare.toFixed(0)}%`, `${plural(L.zero_hit, "query", "queries")} the corpus could not answer`),
       ),
     );
     const whole = L.whole_file_tokens || 0;
@@ -8967,7 +9108,7 @@ VIEWS.ledger = {
           el("div", { class: "row base" }, el("span", { class: "card-t grow", text: "By client" }), el("span", { class: "t-mono-sm", text: "MCP, HTTP and CLI" })),
           byClient.length
             ? byClient.slice(0, 7).map(([k, v]) => {
-                const b = bar((v / maxClient) * 100, lg.filter === k ? "accent" : "", `${k} · ${n(v)} queries · ${pct(v, L.queries)} of all`);
+                const b = bar((v / maxClient) * 100, lg.filter === k ? "accent" : "", `${k} · ${plural(v, "query", "queries")} · ${pct(v, L.queries)} of all`);
                 return btn(
                   { class: `bar-row${lg.filter === k ? " on" : ""}`, "data-tip": k, "data-tip-rows": rows([["queries", n(v)], ["share", pct(v, L.queries)], ["click", lg.filter === k ? "clear the filter" : "filter the tables"]]), onclick: () => ((lg.filter = lg.filter === k ? null : k), repaint()) },
                   el("span", { class: "k ell", text: k }),
@@ -9226,7 +9367,7 @@ function ledgerReplay() {
           { class: "row base nowrap t-mono" },
           el("span", { class: "t-m", text: String(s.id).slice(0, 12) }),
           el("span", { class: "muted grow ell", text: `${plural(s.answers, "answer")} · ${s.project}` }),
-          el("span", { class: "muted", text: [s.refund && `${s.refund} refund`, s.miss && `${s.miss} miss`, s.sufficed && `${s.sufficed} sufficed`].filter(Boolean).join(" · ") }),
+          el("span", { class: "muted", text: [s.refund && plural(s.refund, "refund"), s.miss && plural(s.miss, "miss", "misses"), s.sufficed && `${s.sufficed} sufficed`].filter(Boolean).join(" · ") }),
         ),
         (s.recent || []).slice(-6).map((a) =>
           el(
@@ -9592,7 +9733,7 @@ async function removeSchedule(id) {
 async function updatePrices() {
   const ok = await ask({ title: "Update the price table?", body: `One request to ${data.prices?.url || "models.dev"}, made now because you asked. ${data.privacy?.airgap?.on || data.privacy?.airgap === true ? "Airgap is on, so it will be refused." : "Nothing else is sent."}`, ok: "Update" });
   if (!ok) return;
-  const out = await act(() => post("/api/prices", { update: true }), (o) => `Prices updated · ${o.models} models`);
+  const out = await act(() => post("/api/prices", { update: true }), (o) => `Prices updated · ${plural(o.models, "model")}`);
   if (out) await loadMany(["prices", "privacy"], true), repaint();
 }
 
@@ -10260,7 +10401,7 @@ function cloudOrgCard(o, C) {
       ? el(
           "div",
           { class: "card-b col gap6" },
-          missing.map((s) => el("div", { class: "row gap8" }, el("span", { class: "t-m t13", text: `${o.org}/${s.name}` }), pill("not connected here", "amber", { dot: false, sm: true }), el("span", { class: "muted t-xs grow", text: `${s.state || "—"} · ${n(s.files || 0)} files · ${n(s.chunks || 0)} chunks` }))),
+          missing.map((s) => el("div", { class: "row gap8" }, el("span", { class: "t-m t13", text: `${o.org}/${s.name}` }), pill("not connected here", "amber", { dot: false, sm: true }), el("span", { class: "muted t-xs grow", text: `${s.state || "—"} · ${plural(s.files || 0, "file")} · ${plural(s.chunks || 0, "chunk")}` }))),
           el("div", { class: "row" }, btn({ class: "btn sm", onclick: () => connectCloud(o) }, "Sync new stores")),
         )
       : null,
@@ -10279,7 +10420,7 @@ function remoteStoreBlock(r, s, answeredBy) {
   return el(
     "div",
     { class: "card-b col gap6" },
-    el("div", { class: "row gap8" }, el("span", { class: "t-m t13", text: r.name }), pill(r.badge, "blue", { dot: false, sm: true }), el("span", { class: "muted t-xs grow", text: s ? `${s.state} · ${n(s.files || 0)} files · ${n(s.chunks || 0)} chunks` : answeredBy ? `${answeredBy} no longer offers this store: deleted, renamed, or out of this token's reach` : "not in the host's answer yet" })),
+    el("div", { class: "row gap8" }, el("span", { class: "t-m t13", text: r.name }), pill(r.badge, "blue", { dot: false, sm: true }), el("span", { class: "muted t-xs grow", text: s ? `${s.state} · ${plural(s.files || 0, "file")} · ${plural(s.chunks || 0, "chunk")}` : answeredBy ? `${answeredBy} no longer offers this store: deleted, renamed, or out of this token's reach` : "not in the host's answer yet" })),
     (s?.sources || []).map((src) =>
       el(
         "div",
@@ -10450,7 +10591,7 @@ function seAbout() {
           "div",
           { class: "card pad" },
           el("span", { class: "card-t", text: "Prices" }),
-          el("span", { class: "muted t-sm pretty", text: `${n(prices.models)} models priced, from ${prices.source || "the built-in table"}${prices.fetched ? ` (${prices.fetched})` : ""}. Savings in Reports and the Ledger are priced from this table.` }),
+          el("span", { class: "muted t-sm pretty", text: `${plural(prices.models, "model")} priced, from ${prices.source || "the built-in table"}${prices.fetched ? ` (${prices.fetched})` : ""}. Savings in Reports and the Ledger are priced from this table.` }),
           btn({ class: "btn sm", onclick: updatePrices }, "Update prices"),
         ),
         el("div", { class: "card pad dashed" }, el("span", { class: "card-t", text: "First-run screen" }), el("span", { class: "muted t-sm", text: "See the welcome and the machine checks again. Nothing is deleted." }), btn({ class: "btn sm dark", onclick: () => go("welcome") }, "Open the first-run screen")),
@@ -10556,7 +10697,8 @@ async function boot() {
       return;
     }
     if (e.key !== "/" || e.metaKey || e.ctrlKey || e.altKey || (e.target && e.target.matches && e.target.matches("input, textarea, select, [contenteditable]"))) return;
-    if (state.screen !== "app") return;
+    // A dialog answers for the page under it, so "/" must not leave the page.
+    if (state.screen !== "app" || document.querySelector(".modal-scrim")) return;
     e.preventDefault();
     if (state.route.page === "search") shell.main.querySelector('[data-keep="sr-q"]')?.focus();
     else go("search");

@@ -20,6 +20,7 @@ a break.
 | `semlith setup --file-managers` | Adds "Index with semlith" to the file manager — a Finder Quick Action in `~/Library/Services`, an Explorer verb under `HKCU\Software\Classes\{Directory,*}\shell\semlith` with a Send to entry, or a Nautilus script, a Dolphin service menu and a Thunar action — each running `semlith index` on the selected paths. `--no-file-managers` removes them; the two conflict. Without either, `setup` asks with no as the default, and `--yes` leaves them as they are. |
 | MCP tool names | `semlith_search`, `semlith_brief`, `semlith_read`, `semlith_files`, `semlith_symbol`, `semlith_neighbors`, `semlith_impact`, `semlith_stats`, `semlith_index`, `semlith_add`, `semlith_forget`, `semlith_path`, `semlith_trace`, `semlith_pattern`, `semlith_languages`, `semlith_report`. `tools/list` advertises the first eight unless `SEMLITH_MCP_TOOLS=all`; the server answers all of them. |
 | MCP input schemas | The arguments each tool accepts and their types. An existing argument does not change meaning or become required. |
+| Unknown or missing MCP tool name | `tools/call` returns JSON-RPC invalid params (`-32602`) for either key scope. Only known tools can be refused for insufficient scope. |
 | MCP handshake | `initialize` returns an `instructions` string, the same one `server/discover` returns. A client that ignores it is unaffected. |
 | MCP protocol revisions | The server advertises `2026-07-28`, `2025-11-25`, `2025-06-18`, `2024-11-05`. Dropping one is a break. |
 | The MCP endpoint over HTTP | `POST /mcp` on the daemon's port, authenticated by an `Authorization: Bearer` header carrying the agent key from `~/.semlith/agent.key`. The path, the header and the key's location are a contract, because a client's configuration names all three. The key opens `/mcp` and nothing else. |
@@ -91,7 +92,8 @@ should be free to improve.
 - **Portal parity exemptions.** Every CLI command and MCP tool has a portal
   surface except those argued in `tests/portal.rs`. `semlith models` and
   `/api/models` have none: no page lists every model a store could be built
-  with. `semlith models` prints the full list and `/api/models` answers.
+  with. `semlith models` prints the default first and the built-in models in
+  name order, with aligned dimensions. `/api/models` answers with the full list.
 
 ## The honest version of the promise
 
@@ -193,6 +195,30 @@ The rescoring model is read at query time and never written into a store.
 Each entry lists what a script, an agent or a stored file could notice. A
 **break** is a change to a covered surface. Route changes are listed even
 though routes are not covered.
+
+### 0.52.0
+
+- **Route:** `GET /api/corpus` takes an optional `store=<name>` and answers that
+  store's row alone, 404 for a name that is no store. A row may carry
+  `stale: true` while the store has an index run going: the last measure,
+  taken before the run. Without `store` the answer is otherwise unchanged.
+- **Portal:** a store's page has an Inside the index tab
+  (`#/store/<name>/inside`). No store format or `settings.json` change.
+- **CLI:** `semlith languages --json` prints `{"languages": [{name, extensions,
+  filenames, graph}]}`, with `graph` a boolean. Output without the flag is
+  unchanged.
+- **CLI:** `semlith search`, `semlith brief` and `semlith symbol` refuse an
+  empty or blank query, question or name with exit code 2, where they used to
+  search it.
+- **MCP:** a `query` or `question` argument that is empty after trimming is
+  answered with `isError: true` and is not counted in the ledger.
+- **CLI:** `semlith search -k` is held to 1 through 50, the range MCP and
+  remote stores already took. `-k 0` returns one hit and `-k 500` at most 50; a
+  script that asked for more than 50 gets 50.
+- **CLI and MCP:** an `--ext` or `ext` value that is empty, `.`, a bare `!`, or
+  holds a glob character (`*`, `?`, `[`, `]`) is refused with an error. Pass
+  `rs` or `.rs`, and use `--path` for globs. Earlier releases turned `*.rs` into
+  `*/*.*.rs` and matched nothing. Thanks @ShahadatTest (#299).
 
 ### 0.13.0
 

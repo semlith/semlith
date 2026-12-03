@@ -5,6 +5,168 @@ All notable changes to this project are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.52.0] - 2026-12-04
+
+Each store's page gains an Inside the index tab with that store's own figures,
+and Stores › Inside the index no longer falls to zeros and blank cards while it
+is open. The release also carries a month of community fixes to the portal's
+accessibility, the CLI and the MCP server, and current dependencies. No store
+format, settings or scan rules change, so nothing is re-indexed or rescanned.
+
+### Added
+
+- A store's page has an **Inside the index** tab (`#/store/<name>/inside`): the
+  cards of Stores › Inside the index measured from that store alone, with its own
+  runs and its own savings line. `GET /api/corpus?store=<name>` answers one
+  store's figures and 404 for a name that is no store; without `store` the answer
+  is as before.
+- The README carries the Glama score badge, linking Semlith's listing on
+  Glama's MCP server directory.
+- `semlith languages --json` prints the language list as JSON, with each
+  language's `name`, `extensions`, `filenames` and `graph` (#294). Thanks
+  @jay23606 (#369).
+
+### Changed
+
+- A regression test keeps the portal's prose language list aligned with
+  `filter::PROSE`, so the code chip and the `prefer` hint cannot drift (#297).
+- `clientfile::unregister_files` has direct tests: a JSON round trip that keeps
+  sibling servers, a malformed or YAML file left byte for byte as it was, a file
+  without semlith left alone, and a first backup that a later change does not
+  overwrite (#315). Thanks @Aaqibhafeezkhan (#377).
+- The portal cadence test freezes the clock before it runs `until`, which
+  read `Date.now()` a second time and could say "in under a minute" for a
+  schedule 60 s out when a second ticked in between.
+- The watcher measurement keeps the watcher's feed and prints it when a burst
+  of saves costs more than one index rewrite, so the intermittent macOS
+  failure names the batches behind the extra write.
+- **Dependencies.** cliclack 0.5.7, rusqlite 0.41.1, tree-sitter-clojure-orchard
+  0.2.9, tree-sitter-powershell 0.26.6, tree-sitter-scala 0.26.4,
+  ts-parser-perl 2.0.4 and ureq 3.5.1 (Dependabot #337), with
+  `THIRD-PARTY-NOTICES` regenerated for the four grammars.
+- **Dependencies.** zip 9.4.1 (Dependabot #338, #348).
+- **Dependencies.** cookie 0.18.3 in both the main and fuzz lockfiles, for
+  RUSTSEC-2026-0594 (private cookie nonces could repeat in processes that
+  fork).
+- **Dependencies.** The fuzz crate's lockfile moves to libsqlite3-sys 0.39.1
+  (RUSTSEC-2026-0459), and Dependabot now keeps `fuzz/Cargo.lock` current
+  alongside the main one.
+- **Dependencies.** The fuzz crate moves to zip 9.4.1 and ureq 3.5.1, matching
+  the main crate (Dependabot #349, #350).
+- **Dependencies.** url 2.5.9 in both lockfiles, for RUSTSEC-2026-0592 (a stack
+  overflow in `Url::origin()` on nested `blob:` URLs). The fuzz crate's lockfile
+  moves to rusqlite 0.43.0, matching the main crate (Dependabot #371, #376).
+- **Dependencies.** anyhow 1.0.105, clap 4.6.10, ignore 0.4.35, regex 1.13.2,
+  tree-sitter-php 0.25.2, ts-parser-perl 2.1.2, tree-sitter-c-sharp 0.24.0,
+  tree-sitter-erlang 0.22.0 and zip 9.8.2 in both the main and fuzz crates
+  (Dependabot #381 to #387), with `THIRD-PARTY-NOTICES` regenerated for the four
+  grammars.
+- **Dependencies.** pin-project-lite 0.2.19 in both the main and fuzz
+  lockfiles. 0.2.17 was yanked, which failed `cargo deny` on every pull request.
+
+### Fixed
+
+- Stores › Inside the index could show every tile as 0 and every card blank until
+  a reload. A change to the stores (a store added or removed, or a large store's
+  background measure finishing) dropped the figures the open page was drawing and
+  repainted it from nothing. The page now reads them again before it repaints, on
+  any store, run or event change while it is open; a store still being measured
+  reads "measuring" instead of 0; and a store with a run going is not measured
+  again until the run ends, its last figures marked as measured before the run.
+- The portal's folder picker and confirm dialogs take focus on open, return it
+  to the opener on close, and keep Tab inside the open dialog (#330). Thanks
+  @jay23606 (#391).
+- An unknown or missing MCP tool name returns an invalid-parameters error for
+  both key scopes (#303). Thanks @Daytonrad (#380).
+- Pressing `/` with a dialog open (a confirm or the folder picker) no longer
+  navigates to Search behind it (#323). Thanks @jay23606 (#355).
+- The Search page's RESULTS − and + buttons search again when there is a
+  query, as LEAN TO and BUDGET do, so the page no longer shows the previous
+  hit count next to the new number (#324). Thanks @jay23606 (#363).
+- A portal copy button that the browser refuses now says "Copy failed" and shows
+  the text to copy by hand, instead of "Copied"; focus returns to the pressed
+  button (#326). Thanks @jay23606 (#354).
+- A portal page whose data request fails on first load shows the error with a
+  Retry button, instead of its empty state ("Nothing recorded yet", a store
+  "that doesn't exist", "Nothing waits for you"). The Review tab does the same
+  (#321). Thanks @jay23606 (#364).
+- The wizard's path and web address fields have accessible names (`Folder
+  path`, `Web address`), so they stay labelled once the user has typed, and
+  the top-bar New store button keeps its name when its text is hidden at narrow
+  widths (#328).
+- The light theme's muted text meets WCAG AA (4.5:1) on the card footer, note,
+  table header and count backgrounds: `--muted` is darker, and green text uses
+  `--green-ink` instead of `--green`, which was 3.47:1 on white (#331).
+  Thanks @jay23606 (#362).
+- Filenames such as `dockerfiles.md`, `dockerfile_test.go` and
+  `dockerfile-lint.yml` resolve to Markdown, Go and YAML instead of Dockerfile.
+  Dockerfile variants still match when a dot precedes the suffix (#292).
+- The portal Files page's text chip includes `.tsv`, `.htm` and `.markdown`
+  files (#296). Thanks @emreocell (#365).
+- An empty or blank query is refused instead of searched. `semlith search`,
+  `semlith brief` and `semlith symbol` exit with an error, and MCP
+  `semlith_search` and `semlith_brief` answer with `isError`; neither writes a
+  ledger row (#308).
+- `semlith search -k` is held to 1 through 50, as MCP and remote stores
+  already were: `-k 0` returns one hit instead of "no matches", and `-k 500`
+  returns at most 50 (#309).
+- Two threads asking for the same model file while it downloads no longer fail
+  with "Lock acquisition failed": the second waits for the first and reads the
+  cached file (#341).
+- Turning CUDA on works again. Microsoft's GitHub repository for ONNX Runtime
+  started answering 404 in November 2026, so the pack's ONNX Runtime part could
+  not be fetched. It now comes from Microsoft's NuGet package
+  `Microsoft.ML.OnnxRuntime.Gpu.Linux` 1.24.4, the same libraries built from the
+  same commit, pinned by digest. The Linux release build takes its
+  `libonnxruntime.so` from the `Microsoft.ML.OnnxRuntime` package the same way.
+  A pack already installed is kept as it is.
+- `--ext '*.rs'`, `--ext ''`, `--ext .` and a bare `--ext !` are refused with
+  an error that points to `--path` for globs, where they used to match nothing.
+  Thanks @ShahadatTest (#299, #293).
+- The PostToolUse hook marks a session as using semlith after any semlith
+  call. A call with a `path` filter used to fail the event's parse, so `gate`
+  kept refusing raw lookups and `soft` kept nudging after the agent had
+  already switched to semlith (#302).
+- `semlith models` aligns the dimension column and lists the built-in models
+  by name after the default, so two runs print the same output (#317).
+  Thanks @Golden007-prog (#357).
+- `semlith doctor` gives a client with a stale rules block a `run:` line,
+  `semlith setup --register-all`, which rewrites that block, and names the file
+  it rewrites. The line was missing, so "rule stale" came with no remedy (#319).
+  Thanks @jay23606 (#361).
+- `semlith doctor` pads the client column to the longest client name, so
+  "ChatGPT desktop (the Codex app)" no longer runs into its state and every
+  row's state starts at the same column (#318). Thanks @emreocell (#367).
+- Counts in the portal read "1 file", "1 day", "1 chunk" and "2 refunds"
+  instead of "1 files", "1 days" and "2 refund", and `plural()` compares the
+  number it prints, so 1.2 days is "1 day". The Reading time figure shows
+  minutes under an hour instead of "0 hours", and three tooltips print "45%"
+  like the rest (#325). Thanks @emreocell (#368).
+
+### Contributors
+
+Thank you to everyone outside the core team whose work is in this release.
+
+- @Aaqibhafeezkhan: test: cover client configuration unregistration (#377)
+- @Daytonrad: fix(mcp): validate tool names before checking write scope (#380)
+- @Golden007-prog: fix: align and sort the model list (#357)
+- @Nelmad: fix(filter): require dot in Dockerfile variant names (#300); test(filter): keep the portal prose list in sync (#353)
+- @ShahadatTest: fix(filter): refuse --ext globs and empty values (#299)
+- @emreocell: fix: include all text extensions in portal filters (#365); fix: pad semlith doctor's client column to the longest client name (#367); fix: pluralise portal counts on the number they print (#368)
+- @jay23606: fix: name the wizard path and URL inputs and the New store button (#352); Copy buttons report a refused copy and return focus to the button (#354); fix: pressing / with a dialog open no longer navigates to Search (#355); fix: give a stale rules block a doctor repair line (#361); Light theme: muted and green text meet WCAG AA (#362); Re-run the Search page when RESULTS − or + changes the count (#363); Show a failed first portal load with a Retry button (#364); feat: add --json to semlith languages (#369); fix: keep focus and Tab inside the portal's modal dialogs (#391)
+
+New contributors:
+
+- @ShahadatTest made their first contribution in #299
+- @Nelmad made their first contribution in #300
+- @jay23606 made their first contribution in #352
+- @Golden007-prog made their first contribution in #357
+- @emreocell made their first contribution in #365
+- @Aaqibhafeezkhan made their first contribution in #377
+- @Daytonrad made their first contribution in #380
+
+@dependabot kept dependencies current in #337, #338, #345, #346, #347, #358, #359, #360, #370, #371, #372, #373, #374, #375, #382, #383, #384, #385, #386, #387, #389, #390.
+
 ## [0.51.2] - 2026-11-04
 
 A lane whose pack was removed in Settings can be switched on again, the

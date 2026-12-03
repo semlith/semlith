@@ -122,8 +122,8 @@ pub fn language_of_path(path: &str) -> Option<&'static Language> {
     let ext = name.rsplit_once('.').map(|(_, e)| e).unwrap_or("");
     LANGUAGES.iter().find(|entry| {
         entry.extensions.contains(&ext)
-            || entry.filenames.iter().any(|f| match f.strip_suffix(".*") {
-                Some(stem) => name.starts_with(stem),
+            || entry.filenames.iter().any(|f| match f.strip_suffix('*') {
+                Some(prefix) => name.starts_with(prefix),
                 None => *f == name,
             })
     })
@@ -176,10 +176,17 @@ impl Filter {
         let mut patterns: Vec<String> = Vec::new();
         for e in exts {
             let (bang, value) = negation(e);
-            patterns.push(format!(
-                "{bang}*.{}",
-                value.trim_start_matches('.').to_ascii_lowercase()
-            ));
+            // Only a leading dot is stripped. A glob like `*.rs` used to become
+            // `*/*.*.rs` and silently match nothing; empty / "." / bare "!" did
+            // the same. Refuse those the way an unknown --lang is refused.
+            let ext = value.trim_start_matches('.').to_ascii_lowercase();
+            if ext.is_empty() {
+                bail!("empty --ext {e:?}; pass an extension like rs or .rs (use --path for globs)");
+            }
+            if ext.contains(['*', '?', '[', ']']) {
+                bail!("--ext {e:?} looks like a glob; use --path for globs, or pass rs / .rs");
+            }
+            patterns.push(format!("{bang}*.{ext}"));
         }
         for name in langs {
             let (bang, value) = negation(name);
@@ -289,6 +296,30 @@ fn is_absolute(pattern: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn dockerfile_variants_require_the_dot_before_the_suffix() {
+        for (path, expected) in [
+            ("dockerfiles.md", Some("markdown")),
+            ("dockerfile_test.go", Some("go")),
+            ("dockerfile-lint.yml", Some("yaml")),
+            ("dockerfiles", None),
+            ("dockerfile_backup", None),
+            ("Dockerfile", Some("dockerfile")),
+            ("Dockerfile.prod", Some("dockerfile")),
+            ("deploy/dockerfile.dev", Some("dockerfile")),
+            (r"deploy\Dockerfile.prod", Some("dockerfile")),
+            ("Dockerfile.", Some("dockerfile")),
+            ("app.dockerfile", Some("dockerfile")),
+            ("MAKEFILE", Some("makefile")),
+        ] {
+            assert_eq!(
+                super::language_of_path(path).map(|entry| entry.name),
+                expected,
+                "{path}"
+            );
+        }
+    }
+
     /// `prefer` needs to tell a README from the function it describes, and a
     /// file in no language at all is prose.
     #[test]
@@ -313,6 +344,30 @@ mod tests {
         ] {
             assert!(!super::is_code(path), "{path} is not code");
         }
+    }
+
+    #[test]
+    fn the_portal_and_prefer_agree_on_prose_languages() {
+        let app = include_str!("portal/app.js");
+        let code_langs = app
+            .split_once("function codeLangs() {")
+            .and_then(|(_, rest)| rest.split_once('}'))
+            .expect("app.js must define codeLangs")
+            .0;
+        let prose = code_langs
+            .split_once('!')
+            .and_then(|(_, rest)| rest.split_once(".includes("))
+            .expect("codeLangs must exclude its prose list")
+            .0;
+        let mut portal_prose: Vec<&str> = serde_json::from_str(prose.trim())
+            .expect("codeLangs must use a literal array of prose language names");
+        let mut prose = super::PROSE.to_vec();
+        portal_prose.sort_unstable();
+        prose.sort_unstable();
+        assert_eq!(
+            portal_prose, prose,
+            "app.js's codeLangs prose list no longer matches filter::PROSE"
+        );
     }
 
     use super::*;
@@ -376,6 +431,26 @@ mod tests {
         let plain = Filter::new(&[], &s(&["rs"]), &[]).unwrap();
         let dotted = Filter::new(&[], &s(&[".rs"]), &[]).unwrap();
         assert_eq!(plain, dotted);
+    }
+
+    #[test]
+    fn an_extension_glob_is_refused_with_a_pointer_to_path() {
+        let err = Filter::new(&[], &s(&["*.rs"]), &[])
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("--path"), "unhelpful error: {err}");
+        assert!(err.contains("*.rs"), "unhelpful error: {err}");
+    }
+
+    #[test]
+    fn an_empty_extension_is_refused_by_name() {
+        for bad in ["", ".", "!"] {
+            let err = Filter::new(&[], &s(&[bad]), &[]).unwrap_err().to_string();
+            assert!(
+                err.contains("empty --ext"),
+                "unhelpful error for {bad:?}: {err}"
+            );
+        }
     }
 
     #[test]

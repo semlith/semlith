@@ -247,9 +247,10 @@ enum Command {
 
     /// Search the store.
     Search {
+        #[arg(value_parser = text)]
         query: String,
 
-        /// Number of results.
+        /// Number of results, 1 to 50.
         #[arg(long, short, default_value_t = 8)]
         k: usize,
 
@@ -259,7 +260,7 @@ enum Command {
         #[arg(long, short)]
         path: Vec<String>,
 
-        /// Only search files with this extension. Repeatable; a leading `!` excludes.
+        /// Only search files with this extension (`rs` or `.rs`, not a glob; use `--path` for globs). Repeatable; a leading `!` excludes.
         #[arg(long, short)]
         ext: Vec<String>,
 
@@ -301,6 +302,7 @@ enum Command {
     ///
     /// `semlith brief "how does a store decide it is stale"`
     Brief {
+        #[arg(value_parser = text)]
         question: String,
 
         /// The token ceiling for the whole answer, counted with the store's
@@ -313,7 +315,7 @@ enum Command {
         #[arg(long, short)]
         path: Vec<String>,
 
-        /// Only look at files with this extension. Repeatable; a leading `!` excludes.
+        /// Only look at files with this extension (`rs` or `.rs`, not a glob; use `--path` for globs). Repeatable; a leading `!` excludes.
         #[arg(long, short)]
         ext: Vec<String>,
 
@@ -688,8 +690,13 @@ enum Command {
     /// List available embedding models.
     Models,
 
-    /// List the language names `--lang` accepts, and their extensions.
-    Languages,
+    /// List the language names `--lang` accepts, with their extensions and
+    /// filenames.
+    Languages {
+        /// Print `{"languages": [{name, extensions, filenames, graph}]}`.
+        #[arg(long)]
+        json: bool,
+    },
 
     /// Print what agents retrieved from this store, newest first. Needs no
     /// key: recording and this dump are free on every tier.
@@ -737,7 +744,7 @@ enum Command {
     Symbol {
         /// The symbol's name, matched exactly. `Type::method` narrows to one
         /// owner. Several names print one row per definition and no rings.
-        #[arg(required = true, num_args = 1..)]
+        #[arg(required = true, num_args = 1.., value_parser = text)]
         names: Vec<String>,
 
         /// Most definitions to print.
@@ -756,7 +763,7 @@ enum Command {
         #[arg(long, short)]
         path: Vec<String>,
 
-        /// Only files with this extension. Repeatable; a leading `!` excludes.
+        /// Only files with this extension (`rs` or `.rs`, not a glob; use `--path` for globs). Repeatable; a leading `!` excludes.
         #[arg(long, short)]
         ext: Vec<String>,
 
@@ -794,7 +801,7 @@ enum Command {
         #[arg(long, short)]
         path: Vec<String>,
 
-        /// Only files with this extension. Repeatable; a leading `!` excludes.
+        /// Only files with this extension (`rs` or `.rs`, not a glob; use `--path` for globs). Repeatable; a leading `!` excludes.
         #[arg(long, short)]
         ext: Vec<String>,
 
@@ -843,7 +850,7 @@ enum Command {
         #[arg(long, short)]
         path: Vec<String>,
 
-        /// Only files with this extension. Repeatable; a leading `!` excludes.
+        /// Only files with this extension (`rs` or `.rs`, not a glob; use `--path` for globs). Repeatable; a leading `!` excludes.
         #[arg(long, short)]
         ext: Vec<String>,
 
@@ -1170,6 +1177,15 @@ enum KeyCommand {
 /// The system allocator, counted against a limit inside a parse worker only.
 #[global_allocator]
 static ALLOCATOR: semlith::worker::Counting = semlith::worker::Counting;
+
+/// A query, question or name with no text in it: searched anyway, it returns
+/// ranked hits for nothing and counts as a call.
+fn text(s: &str) -> Result<String, String> {
+    if s.trim().is_empty() {
+        return Err("is empty; give it some text".into());
+    }
+    Ok(s.to_string())
+}
 
 fn main() -> Result<()> {
     // Everything semlith creates is its user's alone: a store, its logs and
@@ -1570,17 +1586,30 @@ fn run() -> Result<()> {
         }
 
         Command::Models => {
+            let mut models: Vec<_> = TextEmbedding::list_supported_models()
+                .into_iter()
+                .map(|info| (info.model.to_string(), info))
+                .collect();
+            models.sort_unstable_by(|(left, _), (right, _)| left.cmp(right));
+            let name_width = models
+                .iter()
+                .map(|(name, _)| name.chars().count())
+                .max()
+                .unwrap_or(0)
+                .max(embed::GRANITE_NAME.chars().count())
+                .max(44);
+
             // The default is listed first and separately: it is not one of
             // fastembed's built-ins, so it never appears in their list.
             println!(
-                "{:<44} {:>5} dim  default. IBM Granite R2 small, int8, English",
+                "{:<name_width$} {:>5} dim  default. IBM Granite R2 small, int8, English",
                 embed::GRANITE_NAME,
                 384
             );
-            for info in TextEmbedding::list_supported_models() {
+            for (name, info) in models {
                 println!(
-                    "{:<44} {:>5} dim  {}",
-                    info.model, info.dim, info.description
+                    "{name:<name_width$} {:>5} dim  {}",
+                    info.dim, info.description
                 );
             }
         }
@@ -2059,6 +2088,9 @@ fn run() -> Result<()> {
             // Built before any store is opened, so an unknown language name
             // fails immediately rather than after a model load.
             let filter = Filter::new(&path, &ext, &lang)?;
+            // Held to the range MCP and remote stores take, so `-k 0` is one
+            // hit rather than a "no matches" that reads as an empty corpus.
+            let k = k.clamp(1, 50);
             // Remote stores join a search the way they join MCP's: every one
             // when no `--store` narrowed it, else the ones named. A machine
             // that never connected one reads exactly as it always did.
@@ -2161,7 +2193,7 @@ fn run() -> Result<()> {
                     &targets,
                     &semlith::cloud::Query {
                         query: &query,
-                        k: k.clamp(1, 50),
+                        k,
                         path: &path,
                         ext: &ext,
                         lang: &lang,
@@ -3041,7 +3073,27 @@ fn run() -> Result<()> {
             }
         }
 
-        Command::Languages => {
+        Command::Languages { json } => {
+            if json {
+                // The portal's `/api/languages` shape, plus the graph column
+                // the text output prints.
+                let out: Vec<serde_json::Value> = semlith::filter::LANGUAGES
+                    .iter()
+                    .map(|entry| {
+                        serde_json::json!({
+                            "name": entry.name,
+                            "extensions": entry.extensions,
+                            "filenames": entry.filenames,
+                            "graph": semlith::graph::has_graph(entry.name),
+                        })
+                    })
+                    .collect();
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({ "languages": out }))?
+                );
+                return Ok(());
+            }
             for entry in semlith::filter::LANGUAGES {
                 // Extensions print with their dot and filenames without one,
                 // which is the difference a reader has to see: `.mk` is an
@@ -5031,6 +5083,13 @@ fn print_doctor(
     applied: &[anyhow::Result<semlith::doctor::Applied>],
 ) {
     println!("{}Clients{}", bold(), reset());
+    // Padded to the longest name, not a fixed width: "ChatGPT desktop (the
+    // Codex app)" is longer than any fixed column and ran into its state.
+    let name_width = clients
+        .iter()
+        .map(|c| c.name.chars().count())
+        .max()
+        .unwrap_or(0);
     for client in clients {
         // "Not installed" is only an answer for a client that has a CLI to be
         // installed. For a client semlith reaches by writing a file, the
@@ -5062,7 +5121,7 @@ fn print_doctor(
                 _ => "installed, not registered".to_string(),
             },
         };
-        println!("  {:<28} {state}", client.name);
+        println!("  {:<name_width$} {state}", client.name);
         if let Some(note) = &client.note {
             println!("      {note}");
         }

@@ -3175,6 +3175,115 @@ def _(d):
         )
 
 
+def inside_tiles(d):
+    """The Lines of code and Words indexed tiles as the page prints them."""
+    return d.eval(
+        """
+        (() => {
+          const out = {};
+          for (const t of document.querySelectorAll('#main .kpi')) {
+            const k = ((t.querySelector('.eyebrow') || {}).textContent || '').trim().toLowerCase();
+            const v = ((t.querySelector('.v') || {}).textContent || '').trim();
+            if (k === 'lines of code') out.lines = v;
+            if (k === 'words indexed') out.words = v;
+          }
+          for (const r of document.querySelectorAll('#main .fact-row')) {
+            const k = ((r.querySelector('.k') || {}).textContent || '').trim().toLowerCase();
+            if (k === 'symbols') out.symbols = ((r.querySelector('.v') || {}).textContent || '').trim();
+          }
+          return out;
+        })()
+        """
+    )
+
+
+def corpus_sum(d, path="/api/corpus"):
+    """Lines, words and symbols over every measured row of `path`, as integers."""
+    rows = [r for r in d.api(path)["stores"] if not r.get("error") and not r.get("measuring")]
+    return {k: sum(r.get(k) or 0 for r in rows) for k in ("lines", "words", "symbols")}
+
+
+def as_int(text):
+    return int(re.sub(r"[^0-9]", "", text or "") or -1)
+
+
+@finding("in.1", "Inside the index keeps its figures when a store changes while it is open")
+def _(d):
+    # 0.52.0. pollChanges answered a Stores bump by dropping the corpus figures
+    # without reading them again, and the live page repainted from nothing:
+    # every tile 0, the cards blank, until a reload. A store added while the
+    # page is open bumps Stores, as a large store's measure finishing does.
+    a_store(d)
+    d.open_view("stores/inside")
+    d.wait_for(
+        "[...document.querySelectorAll('#main .kpi .v')].some(v => /[1-9]/.test(v.textContent))",
+        timeout=45, what="the Inside the index tiles",
+    )
+    before = d.api("/api/changes")["stores"]
+    run_id, added = start_index(d, d.fixtures.unique("inside"))
+    wait_for_run(d, added, run_id=run_id)
+    if d.api("/api/changes")["stores"] == before:
+        fail("adding %s did not move the Stores counter" % added)
+    # A file saved in the new store's root changes it again, through events.
+    root = store_named(d, added)["roots"][0]["path"]
+    with open(os.path.join(root, "inside-saved.md"), "w") as f:
+        f.write("# Inside\n\nA file saved while Inside the index is open.\n" * 20)
+    deadline = time.time() + 40
+    while True:
+        # The page polls once a second; each round gives it two polls and the refetch.
+        time.sleep(3)
+        want = corpus_sum(d)
+        seen = inside_tiles(d)
+        if as_int(seen.get("lines")) == want["lines"] and as_int(seen.get("words")) == want["words"]:
+            break
+        if time.time() > deadline:
+            fail(
+                "while the page was open a store was added and a file saved; the "
+                "tiles read lines %r and words %r, /api/corpus says %d and %d. The "
+                "page dropped or kept old figures instead of reading them again."
+                % (seen.get("lines"), seen.get("words"), want["lines"], want["words"])
+            )
+
+
+@finding("in.2", "a store's Inside the index tab states that store's own figures")
+def _(d):
+    # 0.52.0: each store page has the Stores › Inside the index cards over
+    # that store alone, from /api/corpus?store=<name>.
+    d.clear_console()
+    first = a_store(d)
+    second = None
+    for row in stores(d):
+        if row["name"] != first and row.get("files") and not row.get("missing"):
+            second = row["name"]
+            break
+    if second is None:
+        second = indexed_fixture(d, d.fixtures.unique("insidetab"))
+    for name in (first, second, first):
+        d.open_view("store/%s/inside" % name)
+        want = corpus_sum(d, "/api/corpus?store=%s" % urllib.parse.quote(name))
+        try:
+            d.wait_for(
+                "[...document.querySelectorAll('#main .kpi .v')].some(v => v.textContent.trim() === %s)"
+                % json.dumps("{:,}".format(want["lines"])),
+                timeout=30, what="%s's lines of code" % name,
+            )
+        except cdp.ProtocolError:
+            pass
+        seen = inside_tiles(d)
+        for k in ("lines", "words", "symbols"):
+            if as_int(seen.get(k)) != want[k]:
+                fail(
+                    "store/%s/inside shows %s %r; /api/corpus?store=%s says %d (all tiles seen: %r)"
+                    % (name, k, seen.get(k), name, want[k], seen)
+                )
+        if "Sources" in texts_of(d, "#main .card-t"):
+            fail("store/%s/inside draws the all-stores Sources card" % name)
+    status, _ = d.api_result("/api/corpus?store=no-such-store-here")
+    if status != 404:
+        fail("/api/corpus?store=<unknown> answers %d, not 404" % status)
+    no_console_errors(d, "a store's Inside the index tab")
+
+
 @finding("5.6", "the ledger lists sessions, filters them, and exports what it shows")
 def _(d):
     a_store(d)
@@ -5314,7 +5423,7 @@ def _(d):
     store = indexed_fixture(d, root)
     d.open_view("store/%s/runs" % store, fresh=True)
     line = newest_history_row(d, run_for(d, store)) or d.eval("(document.querySelector(%s) || {}).innerText || ''" % json.dumps(HIST_ROW))
-    if not re.search(r"[\d,]+ indexed · [\d,]+ chunks · took ", line):
+    if not re.search(r"[\d,]+ indexed · [\d,]+ chunks? · took ", line):
         fail("the finished run's row reads %r" % line)
     if d.eval("document.querySelectorAll(%s + ' a').length" % json.dumps(HIST_ROW)):
         fail("the run's row carries a link")
@@ -6608,10 +6717,10 @@ def _(d):
     want("steps shown when the page meets the run 10 s late", seen["late"], 4)
     want("steps shown when only one phase has happened", seen["one"], 1)
     want("the lanes, in order, with their figures and hover text", seen["rows"], [
-        ["read", "3,148 / 3,987 files", "Read · 3,148 of 3,987 files · 78 %", "3,148 / 3,987 files"],
-        ["chunk", "79,810 chunks made", "Chunk · 79,810 of 90,479 chunks made · 88 %", "79,810 chunks made"],
-        ["embed", "74,742 / 90,479", "Embed · 74,742 of 90,479 chunks · 82 %", "74,742 / 90,479"],
-        ["images", "12 / 451", "images · 12 of 451 images · 2 %", "12 / 451"],
+        ["read", "3,148 / 3,987 files", "Read · 3,148 of 3,987 files · 78%", "3,148 / 3,987 files"],
+        ["chunk", "79,810 chunks made", "Chunk · 79,810 of 90,479 chunks made · 88%", "79,810 chunks made"],
+        ["embed", "74,742 / 90,479", "Embed · 74,742 of 90,479 chunks · 82%", "74,742 / 90,479"],
+        ["images", "12 / 451", "images · 12 of 451 images · 2%", "12 / 451"],
         ["write", "index saved 3 times · last 30 s ago (0.3 s)", None, "index saved 3 times · last 30 s ago (0.3 s)"],
     ])
     # Walk 3: the slowest-step feature is gone — no highlighted lane, no line
@@ -7076,14 +7185,26 @@ def _(d):
             if "ane" in on and r.get("ane"):
                 on = [x for x in on if x != "cpu" and (x != "gpu" or a.get("gpu_beside_ane"))]
             per_s = sum((r.get(x) or {}).get("per_s") or 0 for x in on)
-            return round(plan["chunks"] / per_s * 1000) if per_s else None
+            if not per_s:
+                return None
+            # Images go to the image model, on the CPU beside a lane off it
+            # (the longer of the two), or in turn with text on the CPU, as the
+            # page's estimate() reckons them.
+            text = plan["chunks"] / per_s * 1000
+            clip = (r.get("clip") or {}).get("per_s") or 0
+            images = plan.get("images") or 0
+            image = (images / clip if clip else images * 8 / per_s) * 1000 if images else 0
+            return round(max(text, image) if any(x != "cpu" for x in on) else text + image)
 
         first = switch(not was)
         first_want = expected()
         second = switch(was)
         second_want = expected()
-        if first["ms"] == second["ms"] and first_want != second_want:
-            fail("the estimate did not move when %s was switched: %r ms both ways" % (label, first["ms"]))
+        # A lane with no rate on this machine yet (a fresh home has not timed
+        # the GPU) gives no expectation to hold the page to.
+        if first["ms"] == second["ms"] and first_want and second_want and abs(first_want - second_want) > 1:
+            fail("the estimate did not move when %s was switched: %r ms both ways; the plan (%s) over the lanes' rates is %r ms then %r ms"
+                 % (label, first["ms"], json.dumps(plan)[:200], first_want, second_want))
         for seen, wanted, state in ((first, first_want, not was), (second, second_want, was)):
             if wanted and abs(seen["ms"] - wanted) > max(2, wanted * 0.02):
                 fail("with %s %s the estimate reads %r ms; the plan's %d chunks over the lanes' rates is %r ms"

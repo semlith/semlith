@@ -148,7 +148,7 @@ fn dispatch(state: &Arc<State>, request: &Request) -> Response {
         (_, _, "/api/ledger/usage") if get || post => usage(request),
         (_, _, "/api/prices") if get || post => prices(request),
         (true, _, "/api/graph") => graph(state, request),
-        (true, _, "/api/corpus") => corpus(state),
+        (true, _, "/api/corpus") => corpus(state, request),
         (true, _, "/api/ledger") => ledger(state, request),
         (true, _, "/api/image") => image_file(state, request),
         (true, _, "/api/setup") => setup(),
@@ -2408,7 +2408,7 @@ fn downloads(cache: &Path, stores: &[(String, PathBuf)]) -> Value {
         },
         {
             "what": format!("the CUDA pack {}", crate::cuda::PACK_VERSION),
-            "source": "github.com (ONNX Runtime GPU) and files.pythonhosted.org (NVIDIA's CUDA wheels)",
+            "source": "api.nuget.org (ONNX Runtime GPU) and files.pythonhosted.org (NVIDIA's CUDA wheels)",
             "bytes": crate::cuda::PACK_BYTES,
             "when": "only after CUDA is turned on, on Linux",
             "cached": crate::cuda::pack_installed(cache).is_some(),
@@ -3697,7 +3697,11 @@ fn replay(request: &Request) -> Response {
 /// the one question they ask first is how big the whole thing is. An
 /// unreadable store is left out and named, as everywhere else that reads
 /// across the fleet.
-fn corpus(state: &Arc<State>) -> Response {
+///
+/// `?store=<name>` answers that store's row alone, measured exactly as it is
+/// in the whole answer, so the page can open one store without measuring the
+/// others. A name with no store behind it is a 404.
+fn corpus(state: &Arc<State>, request: &Request) -> Response {
     // Each store measured on a connection of its own, not through the shared
     // fleet: the measure reads the text of every chunk, which on an 879k-chunk
     // store takes minutes, and holding the fleet's lock for that long stalled
@@ -3712,11 +3716,21 @@ fn corpus(state: &Arc<State>) -> Response {
     // every other route on every visit.
     let mut stores = Vec::new();
     // A store whose directory has gone is left out, as `open_fleet` leaves it.
-    for store in state
+    let mut picked: Vec<_> = state
         .stores()
         .into_iter()
         .filter(|s| s.dir.join("store.db").exists())
-    {
+        .collect();
+    // Narrowed before anything is measured, so opening one store never starts
+    // a measure of another. A store left out above for having no database is
+    // as absent here as one never registered.
+    if let Some(name) = request.query("store") {
+        picked.retain(|s| s.name == name);
+        if picked.is_empty() {
+            return Response::error(404, &format!("no store called {name} is open"));
+        }
+    }
+    for store in picked {
         let db_path = store.dir.join("store.db");
         let key = crate::store::open(&db_path)
             .and_then(|db| Ok((crate::store::stats(&db)?, crate::store::last_write(&db)?)));
@@ -3732,13 +3746,30 @@ fn corpus(state: &Arc<State>) -> Response {
             .unwrap_or_else(|e| e.into_inner())
             .get(&store.dir)
             .cloned();
+        // No new measure while an index run on the store is live. The page
+        // reads this again on every change while it is open, and a long run
+        // on a large store changes it constantly: each change would start a
+        // measure of the whole store again (a cold one of the 879k-chunk
+        // corpus was 373 s, #175) only for the next change to outdate it. The
+        // last measure is answered as stale instead, and the page reads this
+        // again when the run ends. `run_live` reads the store's own run list,
+        // not the fleet's lock, so asking never waits on a search.
+        let live = store.run_live();
         match cached {
             Some((at, row)) if at == key => {
                 stores.push(row);
                 continue;
             }
-            Some((_, row)) => stores.push(row),
+            Some((_, mut row)) => {
+                if live && let Some(map) = row.as_object_mut() {
+                    map.insert("stale".into(), json!(true));
+                }
+                stores.push(row);
+            }
             None => stores.push(json!({ "store": store.name, "measuring": true })),
+        }
+        if live {
+            continue;
         }
         let (dir, name) = (store.dir.clone(), store.name.clone());
         let measure = move || {

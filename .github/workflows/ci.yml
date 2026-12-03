@@ -71,7 +71,7 @@ jobs:
         with:
           components: rustfmt, clippy
 
-      - uses: Swatinem/rust-cache@c8037a86dde8214a8310e9f54a8fc61ab362aa31 # v2
+      - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2
 
       - run: cargo fmt --all -- --check
 
@@ -107,7 +107,7 @@ jobs:
       # (SEC-016, 2026-10-23 audit). The pack lock is hashed; nothing installs.
       - run: cargo audit --file fuzz/Cargo.lock
 
-      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
 
       - run: uv tool run --from 'pip-audit==2.9.0' pip-audit --disable-pip --no-deps -r packs/coreml/requirements.lock
 
@@ -176,7 +176,7 @@ jobs:
         with:
           toolchain: ${{ steps.floor.outputs.version }}
 
-      - uses: Swatinem/rust-cache@c8037a86dde8214a8310e9f54a8fc61ab362aa31 # v2
+      - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2
         with:
           key: msrv
 
@@ -209,6 +209,9 @@ jobs:
       # (net::ERR_NO_BUFFER_SPACE) earns a second attempt at a check.
       - name: drive retry rule self-test
         run: python3 tests/drive/drive_test.py
+
+      - name: portal unit tests
+        run: node --test tests/portal/*.test.mjs
 
       # The scripts are pasted into a shell by people who have not read them, so
       # they stay short enough to read. Raised from 170 in 0.14.0, when
@@ -259,7 +262,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable
 
-      - uses: Swatinem/rust-cache@c8037a86dde8214a8310e9f54a8fc61ab362aa31 # v2
+      - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2
 
       - run: cargo build --release
 
@@ -310,7 +313,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable
 
-      - uses: Swatinem/rust-cache@c8037a86dde8214a8310e9f54a8fc61ab362aa31 # v2
+      - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2
 
       - name: The pack, fetched and loaded on a machine with no card
         if: runner.os == 'Linux'
@@ -348,7 +351,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable
 
-      - uses: Swatinem/rust-cache@c8037a86dde8214a8310e9f54a8fc61ab362aa31 # v2
+      - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2
 
       - run: cargo build --release
 
@@ -432,7 +435,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable
 
-      - uses: Swatinem/rust-cache@c8037a86dde8214a8310e9f54a8fc61ab362aa31 # v2
+      - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2
 
       # The models, fetched once per digest rather than once per job. The GPU
       # lane's downloads stay out: a no-GPU runner asserts it fetched none.
@@ -494,7 +497,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable
 
-      - uses: Swatinem/rust-cache@c8037a86dde8214a8310e9f54a8fc61ab362aa31 # v2
+      - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2
 
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -580,5 +583,15 @@ jobs:
             echo "github-actions already approved $HEAD_SHA"
             exit 0
           fi
-          gh pr review "$PR" --repo "$REPO" --approve \
-            --body "Every ci job passed or was skipped on $HEAD_SHA: $RUN_URL"
+          # A repository that does not let Actions approve pull requests
+          # (Settings > Actions > General) refuses the review. That is a
+          # setting, not a failed build, so it is said and the check stays green.
+          if ! out=$(gh pr review "$PR" --repo "$REPO" --approve \
+            --body "Every ci job passed or was skipped on $HEAD_SHA: $RUN_URL" 2>&1); then
+            if grep -q 'not permitted to approve' <<<"$out"; then
+              echo "::warning::not approved: this repository does not allow GitHub Actions to approve pull requests"
+              exit 0
+            fi
+            echo "$out" >&2
+            exit 1
+          fi
