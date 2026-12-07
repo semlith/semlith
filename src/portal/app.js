@@ -1279,7 +1279,7 @@ function grid(spec) {
                       v ? view.sel.add(id) : view.sel.delete(id);
                       view.all = false;
                       paint();
-                    })
+                    }, `Select ${id}`)
                   : null,
               )
             : null,
@@ -3963,7 +3963,7 @@ function wizardScreen() {
     return el(
       "div",
       { class: "dec-grid" },
-      checkbox(sel, () => (sel ? w.decSel.delete(d.path) : w.decSel.add(d.path), paint())),
+      checkbox(sel, () => (sel ? w.decSel.delete(d.path) : w.decSel.add(d.path), paint()), `Select ${d.path}`),
       el(
         "div",
         { class: "col gap4" },
@@ -6484,7 +6484,7 @@ function sdReview(s, holder) {
                 return el(
                   "div",
                   { class: "dec-grid" },
-                  checkbox(on, () => (on ? sel.delete(d.path) : sel.add(d.path), repaint())),
+                  checkbox(on, () => (on ? sel.delete(d.path) : sel.add(d.path), repaint()), `Select ${d.path}`),
                   el(
                     "div",
                     { class: "col gap4 min0" },

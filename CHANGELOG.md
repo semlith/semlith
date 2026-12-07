@@ -5,6 +5,14 @@ All notable changes to this project are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- Portal table checkboxes are announced with the row they select ("Select
+  path/to/file") instead of a bare "Select", on the Files grid, the decision
+  grid and the store Review rows (#327).
+
 ## [0.52.0] - 2026-12-04
 
 Each store's page gains an Inside the index tab with that store's own figures,
