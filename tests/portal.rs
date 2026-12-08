@@ -623,7 +623,9 @@ fn every_checkbox_call_passes_a_label() {
     for (at, _) in APP_JS.match_indices("checkbox(") {
         // The definition is `function checkbox(`, and a prose mention such as
         // `checkbox()` has no arguments; neither is a call.
-        if (at >= 9 && &APP_JS[at - 9..at] == "function ") || bytes.get(at + "checkbox(".len()) == Some(&b')') {
+        if (at >= 9 && &APP_JS[at - 9..at] == "function ")
+            || bytes.get(at + "checkbox(".len()) == Some(&b')')
+        {
             continue;
         }
         // Walk the argument list, counting top-level commas: a third argument
