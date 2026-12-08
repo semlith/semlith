@@ -14,6 +14,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Dependencies.** notify 9.0.0, windows-sys 0.101.0, zip 9.9.0, sha2 0.11.3
   and tree-sitter-scala 0.26.14 in both lockfiles (Dependabot #395 to #400),
   with `THIRD-PARTY-NOTICES` regenerated for the grammar.
+- **Dependencies.** The Core ML pack's build lock moves to filelock 4.3.3 for
+  the advisories against 4.2.4. filelock only guards the model download cache
+  during conversion and does not change the pack's bytes, so `PACK_VERSION`
+  stays at 2.
+
+### Changed
+
+- The minimum supported Rust is now 1.91, which notify 9 requires.
 
 ## [0.52.0] - 2026-12-04
 

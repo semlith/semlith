@@ -9,7 +9,7 @@ By participating you agree to abide by the [Code of Conduct](CODE_OF_CONDUCT.md)
 
 ## Build
 
-You need a 64-bit machine and Rust 1.90 or newer (turbovec refuses 32-bit
+You need a 64-bit machine and Rust 1.91 or newer (turbovec refuses 32-bit
 targets). Nothing else has to be installed first: there is no BLAS or OpenSSL
 dependency.
 
