@@ -5,6 +5,16 @@ All notable changes to this project are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **Dependencies.** serde_json 1.0.157 in both the main and fuzz lockfiles, for
+  RUSTSEC-2026-0649, RUSTSEC-2026-0650 and RUSTSEC-2026-0659.
+- **Dependencies.** notify 9.0.0, windows-sys 0.101.0, zip 9.9.0, sha2 0.11.3
+  and tree-sitter-scala 0.26.14 in both lockfiles (Dependabot #395 to #400),
+  with `THIRD-PARTY-NOTICES` regenerated for the grammar.
+
 ## [0.52.0] - 2026-12-04
 
 Each store's page gains an Inside the index tab with that store's own figures,
