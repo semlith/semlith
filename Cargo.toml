@@ -69,7 +69,7 @@ sha2 = "0.11.0"
 # store this build writes to is format 5 (see `store::TURBOVEC_V8`), so the
 # floor is the version that writes it.
 turbovec = "1.1.2"
-notify = "8.2.0"
+notify = "9.0.0"
 # The structure half of the store. One parser plus a grammar for every language
 # `filter::LANGUAGES` advertises. Where a grammar ships its own `TAGS_QUERY`
 # that supplies the definitions and `graph.rs` adds a short supplement for what
