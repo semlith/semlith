@@ -2749,8 +2749,17 @@ fn register_named(body: &Value) -> Response {
                         .config_files()
                         .map(|stanza| (client.name.as_str(), stanza))
                         .collect();
+                    let refusals: Vec<String> = plans
+                        .iter()
+                        .filter_map(|plan| match &plan.action {
+                            crate::clientfile::Action::Refuse { reason } => Some(reason.clone()),
+                            _ => None,
+                        })
+                        .collect();
                     if plans.is_empty() {
                         Err(format!("{} is not on this machine", client.name))
+                    } else if refusals.len() == plans.len() {
+                        Err(refusals.join("; "))
                     } else {
                         crate::clientfile::apply(&plans, &stanzas)
                             .map(|paths| paths.iter().map(|p| crate::plain(&p.display().to_string())).collect())

@@ -849,6 +849,31 @@ fn one_client_registers_and_unregisters_and_tools_say_their_size() {
     assert_eq!(body["results"][0]["ok"], json!(false), "{body}");
 }
 
+/// A client whose config file strict JSON cannot parse is refused: the answer
+/// is `ok: false` with the reason, and the file is left as it was.
+#[test]
+fn register_refused_file_reports_the_reason() {
+    let (_dir, home) = home();
+    let cursor = home.join(".cursor");
+    std::fs::create_dir_all(&cursor).unwrap();
+    let file = cursor.join("mcp.json");
+    let before = "{\"mcpServers\": { // a comment strict JSON refuses\n}}";
+    std::fs::write(&file, before).unwrap();
+
+    let daemon = Daemon::start(&home);
+    let (status, body) = daemon.post(
+        "/api/agents/register",
+        json!({ "clients": ["cursor"], "action": "register", "confirm": true }),
+    );
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["results"][0]["ok"], json!(false), "{body}");
+    assert!(
+        body["results"][0]["error"].as_str().is_some_and(|e| !e.is_empty()),
+        "{body}"
+    );
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
+}
+
 /// The not-indexed table's rows carry the same scored fields.
 #[test]
 fn not_indexed_rows_carry_their_risk() {

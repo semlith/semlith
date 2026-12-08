@@ -8836,9 +8836,11 @@ function agAdd(a, clients) {
     ["desktop", "DESKTOP"],
   ];
   const register = async (names, action) => {
-    const out = await act(() => post("/api/agents/register", { clients: names, action, confirm: true }), action === "unregister" ? `Removed semlith from ${names.join(", ")}` : names.length === 1 ? `Registered ${names[0]} — restart it to pick semlith up` : `Registered ${names.length} clients · each config backed up first`);
+    const out = await act(() => post("/api/agents/register", { clients: names, action, confirm: true }));
     if (out) {
-      if ((out.failed || []).length) toast(out.failed.map((f) => `${f.client}: ${f.error}`).join(" · "), true);
+      const failed = (out.results || []).filter((r) => !r.ok);
+      if (failed.length) toast(failed.map((f) => `${f.client}: ${f.error}`).join(" · "), true);
+      else toast(action === "unregister" ? `Removed semlith from ${names.join(", ")}` : names.length === 1 ? `Registered ${names[0]} — restart it to pick semlith up` : `Registered ${names.length} clients · each config backed up first`);
       await load("agents", true);
       repaint();
     }

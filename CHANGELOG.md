@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Agents.** Registering a client whose config file is refused (for example
+  one strict JSON cannot parse) now reports `ok: false` with the reason, and
+  the Agents page shows that reason instead of "Registered X".
 - **Dependencies.** serde_json 1.0.157 in both the main and fuzz lockfiles, for
   RUSTSEC-2026-0649, RUSTSEC-2026-0650 and RUSTSEC-2026-0659.
 - **Dependencies.** notify 9.0.0, windows-sys 0.101.0, zip 9.9.0, sha2 0.11.3
