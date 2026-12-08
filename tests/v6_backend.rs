@@ -868,7 +868,9 @@ fn register_refused_file_reports_the_reason() {
     assert_eq!(status, 200, "{body}");
     assert_eq!(body["results"][0]["ok"], json!(false), "{body}");
     assert!(
-        body["results"][0]["error"].as_str().is_some_and(|e| !e.is_empty()),
+        body["results"][0]["error"]
+            .as_str()
+            .is_some_and(|e| !e.is_empty()),
         "{body}"
     );
     assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
