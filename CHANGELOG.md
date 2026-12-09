@@ -12,6 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Portal table checkboxes are announced with the row they select ("Select
   path/to/file") instead of a bare "Select", on the Files grid, the decision
   grid and the store Review rows (#327). Thanks @jay23606 (#401).
+- **Agents.** Registering a client whose config file is refused (for example
+  one strict JSON cannot parse) now reports `ok: false` with the reason, and
+  the Agents page shows that reason instead of "Registered X" (#306). Thanks
+  @jay23606 (#403).
 - **Dependencies.** serde, serde_core and serde_derive 1.0.230 in both the main
   and fuzz lockfiles, since 1.0.229 was yanked and `cargo deny` fails on it.
 - **Dependencies.** serde_json 1.0.157 in both the main and fuzz lockfiles, for
