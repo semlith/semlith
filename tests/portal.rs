@@ -614,6 +614,48 @@ const NOT_PROBED: &[(&str, &str, &str)] = &[
     ),
 ];
 
+/// Every `checkbox(` call in app.js passes a label. The default is "Select",
+/// which a screen reader announces on every row of a table.
+#[test]
+fn every_checkbox_call_passes_a_label() {
+    let bytes = APP_JS.as_bytes();
+    let mut unlabelled = Vec::new();
+    for (at, _) in APP_JS.match_indices("checkbox(") {
+        // The definition is `function checkbox(`, and a prose mention such as
+        // `checkbox()` has no arguments; neither is a call.
+        if (at >= 9 && &APP_JS[at - 9..at] == "function ")
+            || bytes.get(at + "checkbox(".len()) == Some(&b')')
+        {
+            continue;
+        }
+        // Walk the argument list, counting top-level commas: a third argument
+        // is the label.
+        let mut depth = 0i32;
+        let mut commas = 0;
+        for &b in bytes[at + "checkbox".len()..].iter() {
+            match b {
+                b'(' | b'{' | b'[' => depth += 1,
+                b')' | b'}' | b']' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        break;
+                    }
+                }
+                b',' if depth == 1 => commas += 1,
+                _ => {}
+            }
+        }
+        if commas < 2 {
+            let line = APP_JS[..at].matches('\n').count() + 1;
+            unlabelled.push(line);
+        }
+    }
+    assert!(
+        unlabelled.is_empty(),
+        "checkbox() call at app.js line(s) {unlabelled:?} passes no label; it would be announced as \"Select\""
+    );
+}
+
 /// Every route the page calls is served, on the verb the page calls it with.
 ///
 /// The parity maps say which route is a command's view; this says the page and
