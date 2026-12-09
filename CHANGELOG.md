@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Portal table checkboxes are announced with the row they select ("Select
+  path/to/file") instead of a bare "Select", on the Files grid, the decision
+  grid and the store Review rows (#327). Thanks @jay23606 (#401).
 - **Dependencies.** serde_json 1.0.157 in both the main and fuzz lockfiles, for
   RUSTSEC-2026-0649, RUSTSEC-2026-0650 and RUSTSEC-2026-0659.
 - **Dependencies.** notify 9.0.0, windows-sys 0.101.0, zip 9.9.0, sha2 0.11.3
