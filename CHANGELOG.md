@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Place the Rust documentation for filter groups and pattern anchoring on the
+  functions it describes (#298).
 - Portal table checkboxes are announced with the row they select ("Select
   path/to/file") instead of a bare "Select", on the Files grid, the decision
   grid and the store Review rows (#327). Thanks @jay23606 (#401).
