@@ -210,7 +210,6 @@ impl Filter {
         self.groups.is_empty()
     }
 
-    /// AND-groups of OR-patterns, ready for the SQL builder.
     /// This filter, narrowed to one language as well.
     ///
     /// A new group rather than a merge, because groups intersect: whatever the
@@ -223,21 +222,12 @@ impl Filter {
         Ok(Self { groups })
     }
 
+    /// AND-groups of OR-patterns, ready for the SQL builder.
     pub fn groups(&self) -> &[Vec<String>] {
         &self.groups
     }
 }
 
-/// Turn a user's pattern into one matchable against the canonical absolute
-/// path a store holds.
-///
-/// A relative pattern gains a `*/` prefix, so `src/**` finds
-/// `/home/me/proj/src/lib.rs` no matter which directory the search runs from.
-/// An absolute pattern is used verbatim, and therefore matches only what it
-/// literally covers.
-///
-/// Lowercased, because the query side compares against `lower(files.path)`:
-/// `README.MD` and `readme.md` are the same file to anyone typing `--ext md`.
 /// Split a user's value into its exclusion marker and the value under it.
 ///
 /// A leading `!` is the marker, the way Sourcebot and every `.gitignore`
@@ -263,6 +253,16 @@ fn as_folder_too(pattern: &str) -> Vec<String> {
     vec![anchor(pattern), anchor(&folder)]
 }
 
+/// Turn a user's pattern into one matchable against the canonical absolute
+/// path a store holds.
+///
+/// A relative pattern gains a `*/` prefix, so `src/**` finds
+/// `/home/me/proj/src/lib.rs` no matter which directory the search runs from.
+/// An absolute pattern is used verbatim, and therefore matches only what it
+/// literally covers.
+///
+/// Lowercased, because the query side compares against `lower(files.path)`:
+/// `README.MD` and `readme.md` are the same file to anyone typing `--ext md`.
 fn anchor(pattern: &str) -> String {
     // The marker stays in front of the anchored pattern rather than being
     // anchored into the middle of it: `!src/**` is the exclusion of `*/src/**`,
