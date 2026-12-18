@@ -26,6 +26,20 @@ use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
 const APP_JS: &str = include_str!("../src/portal/app.js");
+
+#[test]
+fn wizard_settings_errors_are_not_swallowed() {
+    let mut rest = APP_JS;
+    while let Some(at) = rest.find("post(\"/api/store/settings\"") {
+        rest = &rest[at..];
+        let end = rest.find(';').unwrap_or(rest.len());
+        assert!(
+            !rest[..end].contains(".catch(() => {})"),
+            "a store settings post swallows the daemon error"
+        );
+        rest = &rest[end..];
+    }
+}
 const STYLE: &str = include_str!("../src/portal/style.css");
 /// The one sentence that describes both products, word for word wherever it
 /// appears (docs/positioning/04-decision-2026-10-24.md in the project files).

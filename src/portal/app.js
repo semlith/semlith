@@ -4180,7 +4180,7 @@ function wizardScreen() {
         });
       }
       await step("Saving the store's settings", "the daemon to save the settings", async () => {
-        for (const st of stores) await post("/api/store/settings", { store: st, watch: w.watchAfter, record: w.record, kind: w.kind }).catch(() => {});
+        for (const st of stores) await post("/api/store/settings", { store: st, watch: w.watchAfter, record: w.record, kind: w.kind });
       });
       const started = [];
       const held = runs.filter((x) => x.status === "review");
@@ -4602,7 +4602,7 @@ function wizardScreen() {
         await post("/api/store/settings", { store: w.created, rename: ns.nm, kind: w.kind });
         toast(`Renamed to ${ns.nm}`);
       } else {
-        await post("/api/store/settings", { store: w.created, kind: w.kind }).catch(() => {});
+        await post("/api/store/settings", { store: w.created, kind: w.kind });
       }
       w.created = ns.nm;
       await load("stores", true);
