@@ -94,6 +94,7 @@ fn measure_the_watcher() {
     // Where the feed stood before the edit, so a failed burst prints the
     // latency edit's batches and its own, and nothing from the catch-up.
     let feed_mark = watcher.feed().len();
+    let passes = watcher.passes();
     let started = Instant::now();
     fs::write(
         corpus.path().join("ownership.md"),
@@ -124,8 +125,11 @@ fn measure_the_watcher() {
 
     // --- index writes per burst ------------------------------------------
     // Settle first. The latency loop above returns the instant the hit
-    // appears, so a trailing batch from that same save would otherwise be
-    // counted against the burst and read as a debounce failure.
+    // appears, which is before the pass that indexed it is over: on a slow
+    // runner that pass took up to 10 s, and its index write then landed in
+    // the burst's count and read as a debounce failure. So wait for the
+    // watcher to say the pass ended, then for any trailing batch.
+    watcher.wait_for_a_pass_after(passes);
     thread::sleep(Duration::from_secs(5));
     let before = generation(store.path());
     let burst = Instant::now();
@@ -1268,6 +1272,24 @@ impl Watcher {
     /// prints it, so the batches that cost the extra rewrite are named.
     fn feed(&self) -> String {
         fs::read_to_string(self.store.join("watch-feed.log")).unwrap_or_default()
+    }
+
+    /// Passes the watcher has finished, one summary line in the feed each,
+    /// printed after the pass's index write.
+    fn passes(&self) -> usize {
+        self.feed().matches(" re-embedded, ").count()
+    }
+
+    fn wait_for_a_pass_after(&self, passes: usize) {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while self.passes() <= passes {
+            assert!(
+                Instant::now() < deadline,
+                "the watcher never finished the pass that indexed the edit:\n{}",
+                self.feed()
+            );
+            thread::sleep(Duration::from_millis(50));
+        }
     }
 
     /// The catch-up pass is over once the model is loaded and nothing more is
