@@ -305,7 +305,7 @@ fn transient(e: &anyhow::Error) -> bool {
         Some(rusqlite::Error::SqliteFailure(f, _))
             if f.code == rusqlite::ErrorCode::DatabaseBusy
                 || f.code == rusqlite::ErrorCode::SchemaChanged
-                || f.extended_code == rusqlite::ffi::SQLITE_IOERR_SHORT_READ
+                || f.extended_code.get() == rusqlite::ffi::SQLITE_IOERR_SHORT_READ
     )
 }
 
