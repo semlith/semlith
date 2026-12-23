@@ -1,16 +1,18 @@
 # Exact versions the 2026-09-28 M1 bench converted and measured with (Python 3.11).
 # A different torch or coremltools changes the traced graph and so the pack's bytes;
 # bump them only together with PACK_VERSION.
+# Pack 2 was built before the 2026-12-23 transformers, huggingface-hub and tokenizers
+# bumps, and the manifest records the transformers version, so the next build is pack 3.
 # packs.yml installs requirements.lock, every transitive package pinned by hash; after
 # changing this file regenerate it with:
 #   MACOSX_DEPLOYMENT_TARGET=15.0 uv pip compile requirements.txt --python-version 3.11 \
 #     --python-platform aarch64-apple-darwin --generate-hashes --no-header -o requirements.lock
 torch==2.13.0
-transformers==5.17.0
+transformers==5.25.0
 coremltools==9.0
 numpy==2.2.6
-tokenizers==0.23.2
-huggingface-hub==1.33.0
+tokenizers==0.23.3
+huggingface-hub==2.8.0
 safetensors==0.8.0
 protobuf==5.29.6
 sympy==1.14.0
