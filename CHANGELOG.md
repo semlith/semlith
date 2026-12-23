@@ -29,6 +29,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the advisories against 4.2.4. filelock only guards the model download cache
   during conversion and does not change the pack's bytes, so `PACK_VERSION`
   stays at 2.
+- **Dependencies.** rusqlite 0.44.0 (bundled SQLite 3.55.0), pdf-writer 0.16.0,
+  cliclack 0.5.8, tree-sitter-scala 0.26.15 and ts-parser-perl 2.1.3 in both
+  lockfiles (Dependabot #413, #415, #416, #417 and #419), with
+  `THIRD-PARTY-NOTICES` regenerated for the two grammars.
+- **Dependencies.** The Core ML pack's build lock moves to transformers 5.25.0
+  for GHSA-p9cj-vqc4-6qf6 (Dependabot #420), with the huggingface-hub 2.8.0 and
+  tokenizers 0.23.3 it needs. The advisory is in `transformers serve`, which the
+  pack build never runs. The published pack 2 is unchanged, so nothing is
+  downloaded again.
 
 ### Changed
 
