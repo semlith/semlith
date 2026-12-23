@@ -26,20 +26,6 @@ use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
 const APP_JS: &str = include_str!("../src/portal/app.js");
-
-#[test]
-fn wizard_settings_errors_are_not_swallowed() {
-    let mut rest = APP_JS;
-    while let Some(at) = rest.find("post(\"/api/store/settings\"") {
-        rest = &rest[at..];
-        let end = rest.find(';').unwrap_or(rest.len());
-        assert!(
-            !rest[..end].contains(".catch(() => {})"),
-            "a store settings post swallows the daemon error"
-        );
-        rest = &rest[end..];
-    }
-}
 const STYLE: &str = include_str!("../src/portal/style.css");
 /// The one sentence that describes both products, word for word wherever it
 /// appears (docs/positioning/04-decision-2026-10-24.md in the project files).
@@ -415,6 +401,25 @@ fn subcommands() -> Vec<String> {
         "only parsed {names:?} out of --help; the parser, not the CLI, is probably wrong"
     );
     names
+}
+
+/// A refused settings post has to reach the caller's own error handling, so
+/// the wizard never shows a step as done when the daemon said no (#322).
+#[test]
+fn wizard_settings_errors_are_not_swallowed() {
+    let mut rest = APP_JS;
+    let mut posts = 0;
+    while let Some(at) = rest.find("post(\"/api/store/settings\"") {
+        rest = &rest[at..];
+        let end = rest.find(';').unwrap_or(rest.len());
+        assert!(
+            !rest[..end].contains(".catch(() => {})"),
+            "a store settings post swallows the daemon error"
+        );
+        posts += 1;
+        rest = &rest[end..];
+    }
+    assert!(posts > 0, "app.js no longer posts to /api/store/settings");
 }
 
 /// The parity rule, as a gate. A command with no line in `VIEWS` and no reason
