@@ -403,6 +403,25 @@ fn subcommands() -> Vec<String> {
     names
 }
 
+/// A refused settings post has to reach the caller's own error handling, so
+/// the wizard never shows a step as done when the daemon said no (#322).
+#[test]
+fn wizard_settings_errors_are_not_swallowed() {
+    let mut rest = APP_JS;
+    let mut posts = 0;
+    while let Some(at) = rest.find("post(\"/api/store/settings\"") {
+        rest = &rest[at..];
+        let end = rest.find(';').unwrap_or(rest.len());
+        assert!(
+            !rest[..end].contains(".catch(() => {})"),
+            "a store settings post swallows the daemon error"
+        );
+        posts += 1;
+        rest = &rest[end..];
+    }
+    assert!(posts > 0, "app.js no longer posts to /api/store/settings");
+}
+
 /// The parity rule, as a gate. A command with no line in `VIEWS` and no reason
 /// in `NO_VIEW` fails here — which is the release that added it noticing,
 /// rather than the release after next.
