@@ -1141,18 +1141,65 @@ function ask({ title, body, ok, cancel, danger, extra, wide }) {
   });
 }
 
+// Two live regions, made once at boot and never removed. A screen reader
+// announces words that appear in a region already on the page, not a node
+// that arrives holding its text, so toast() writes into these. Errors go to
+// the assertive one (role="alert"); the rest to the polite one. An empty
+// region is visually hidden but stays in the accessibility tree.
+let toastPolite = null;
+let toastAlert = null;
 let toastTimer = 0;
-function toast(message, bad) {
-  document.querySelectorAll(".toast").forEach((t) => t.remove());
-  const node = el(
-    "div",
-    { class: `toast${bad ? " bad" : ""}${state.screen === "wizard" ? " up" : ""}`, role: "status", "aria-live": "polite" },
-    icon(bad ? I.x : I.check, 14, { w: 2.6 }),
-    el("span", { text: message }),
-  );
-  document.body.append(node);
+let toastLeft = 0;
+let toastSince = 0;
+let toastIn = null; // the region showing the current toast
+let toastHeld = null; // the region the pointer or focus is on
+function initToasts() {
+  toastPolite = toastRegion("toast", "status", "polite");
+  toastAlert = toastRegion("toast bad", "alert", "assertive");
+  document.body.append(toastPolite, toastAlert);
+}
+// tabindex -1 lets a click or a script focus a toast without making it a Tab stop.
+function toastRegion(cls, role, live) {
+  const node = el("div", { class: cls, role, "aria-live": live, tabindex: "-1" });
+  node.addEventListener("mouseenter", () => holdToast(node));
+  node.addEventListener("mouseleave", () => releaseToast(node));
+  node.addEventListener("focusin", () => holdToast(node));
+  node.addEventListener("focusout", () => releaseToast(node));
+  return node;
+}
+function hideToasts() {
+  toastTimer = 0;
+  toastLeft = 0;
+  toastIn = null;
+  toastPolite.replaceChildren();
+  toastAlert.replaceChildren();
+}
+// Hover or focus on the toast keeps it up; leaving it gives the rest of its time.
+// Only the region that shows the toast pauses it.
+function holdToast(region) {
+  toastHeld = region;
+  if (region !== toastIn || !toastTimer) return;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => node.remove(), bad ? 5200 : 2800);
+  toastTimer = 0;
+  toastLeft -= Date.now() - toastSince;
+}
+function releaseToast(region) {
+  if (toastHeld === region) toastHeld = null;
+  if (region !== toastIn || toastTimer || toastLeft <= 0) return;
+  toastSince = Date.now();
+  toastTimer = setTimeout(hideToasts, toastLeft);
+}
+function toast(message, bad) {
+  const live = bad ? toastAlert : toastPolite;
+  (bad ? toastPolite : toastAlert).replaceChildren();
+  live.className = `toast${bad ? " bad" : ""}${state.screen === "wizard" ? " up" : ""}`;
+  live.replaceChildren(icon(bad ? I.x : I.check, 14, { w: 2.6 }), el("span", { text: message }));
+  clearTimeout(toastTimer);
+  toastIn = live;
+  toastLeft = bad ? 5200 : 2800;
+  toastSince = Date.now();
+  // Held only if the pointer or focus is on the region that now shows it.
+  toastTimer = toastHeld === live ? 0 : setTimeout(hideToasts, toastLeft);
 }
 
 /** Run a write, toast its failure, and hand back its answer or null. */
@@ -10645,6 +10692,7 @@ async function boot() {
   applyTheme();
   window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => state.theme === "system" && applyTheme());
   tip.wire();
+  initToasts();
 
   // The boot animation covers exactly the first fetches, and goes the frame
   // they answer.

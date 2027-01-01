@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Portal toasts are announced by screen readers: they write into live regions
+  that exist from boot instead of adding a new node, errors use
+  `role="alert"` and stay up for 5.2 s, and hovering or focusing a toast holds
+  it up (#329).
 - Place the Rust documentation for filter groups and pattern anchoring on the
   functions it describes (#298). Thanks @RiyanshJaiswal (#405).
 - Portal table checkboxes are announced with the row they select ("Select
